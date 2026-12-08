@@ -121,3 +121,49 @@ def test_worker_pool_defaults_to_one_worker_per_agent():
             WorkerPool(agents, None, None, max_workers=3).max_workers
             == 3
         )
+
+
+def test_later_cycle_task_gets_the_results_of_earlier_completed_tasks():
+    def single_use(output):
+        agent = MagicMock(usage={})
+        agent.run.return_value = output
+        return agent
+
+    verdict = {
+        "overall_quality": 4,
+        "summary": "s",
+        "gaps": ["The Draft has no conclusion"],
+        "needs_fresh_start": False,
+    }
+    first_plan = {
+        "plan": "p",
+        "tasks": [{"title": "Draft", "description": "d"}],
+    }
+    second_plan = {
+        "plan": "p",
+        "tasks": [
+            {
+                "title": "Conclude",
+                "description": "d",
+                "depends_on_titles": ["Draft"],
+            }
+        ],
+    }
+    second_planner = single_use(second_plan)
+    worker = MagicMock(agent_name="Worker", usage={})
+    worker.run.side_effect = ["DRAFT-RESULT", "done"]
+    swarm = PlannerWorkerSwarm(agents=[worker], max_loops=2)
+
+    with patch(
+        "swarms.structs.planner_worker_swarm.Agent",
+        side_effect=[
+            single_use(first_plan),
+            single_use({**verdict, "is_complete": False}),
+            second_planner,
+            single_use({**verdict, "is_complete": True}),
+        ],
+    ):
+        swarm.run("Write an essay")
+
+    assert "- Draft" in second_planner.run.call_args.kwargs["task"]
+    assert "DRAFT-RESULT" in worker.run.call_args.kwargs["task"]

@@ -768,7 +768,11 @@ class PlannerWorkerSwarm:
 
         # Convert PlannerTaskOutput items to PlannerTask objects
         added_tasks = []
-        title_to_id: Dict[str, str] = {}
+        title_to_id: Dict[str, str] = {
+            done.title: done.id
+            for done in self.task_queue.get_all_tasks()
+            if done.status == PlannerTaskStatus.COMPLETED
+        }
 
         # First pass: create tasks and build title->id map
         task_pairs: List[tuple[PlannerTask, List[str]]] = []
@@ -958,10 +962,18 @@ class PlannerWorkerSwarm:
             if cycle == 0:
                 planner_task = task
             else:
+                completed_titles = "\n".join(
+                    f"- {done.title}"
+                    for done in self.task_queue.get_all_tasks()
+                    if done.status == PlannerTaskStatus.COMPLETED
+                )
                 planner_task = (
                     f"Original goal: {task}\n\n"
                     f"Previous cycle feedback: {verdict.follow_up_instructions}\n"
                     f"Gaps identified: {verdict.gaps}\n\n"
+                    "Completed tasks, which a new task can list in "
+                    "depends_on_titles to receive their results:\n"
+                    f"{completed_titles or '(none)'}\n\n"
                     "Create new tasks to address these gaps."
                 )
 
