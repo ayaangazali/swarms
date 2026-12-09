@@ -1,3 +1,4 @@
+import inspect
 import json
 from typing import Any, Callable, Dict, List, Optional, Union
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,6 +12,7 @@ from swarms.tools.py_func_to_openai_func_str import (
 from swarms.tools.pydantic_to_json import (
     base_model_to_openai_function,
 )
+from swarms.tools.mcp_manager import run_async
 from swarms.tools.tool_parse_exec import parse_and_execute_json
 from swarms.utils.loguru_logger import initialize_logger
 
@@ -724,6 +726,16 @@ class BaseTool(BaseModel):
                 results = self._execute_function_calls_parallel(
                     function_calls, max_workers
                 )
+
+            for index, result in enumerate(results):
+                if inspect.iscoroutine(result):
+                    name = function_calls[index]["name"]
+                    try:
+                        results[index] = run_async(result)
+                    except Exception as e:
+                        raise ToolExecutionError(
+                            f"Error executing function {name}: {e}"
+                        ) from e
 
             # Format results as strings if requested
             if return_as_string:

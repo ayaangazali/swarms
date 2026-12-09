@@ -375,6 +375,25 @@ def test_tool_call_objects_return_results_in_call_order(sequential):
     assert text[0] == "Function 'add_numbers' result:\n5"
 
 
+@pytest.mark.parametrize("sequential", [True, False])
+def test_an_async_tool_returns_its_awaited_result(sequential):
+    async def fetch_price(ticker: str) -> str:
+        """Fetch a price."""
+        return f"{ticker} is 123.45"
+
+    calls = [
+        SdkToolCall("c1", "fetch_price", {"ticker": "NVDA"}),
+        SdkToolCall("c2", "add_numbers", {"a": 2, "b": 3}),
+    ]
+    tool = BaseTool(tools=[fetch_price, add_numbers])
+
+    results = tool.execute_function_calls_from_api_response(
+        calls, sequential=sequential, return_as_string=False
+    )
+
+    assert results == ["NVDA is 123.45", 5]
+
+
 def run_all_tests():
     print("Starting all tests")
 
