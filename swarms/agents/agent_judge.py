@@ -351,6 +351,7 @@ class AgentJudge:
         """
         try:
             # The agent will run in a loop, remembering and updating the conversation context at each step.
+            self.conversation = Conversation(time_enabled=False)
             self.conversation.add(role="user", content=task)
             for _ in range(self.max_loops):
                 # Prior verdicts as assistant turns; [1:] drops the task, which step() re-sends.

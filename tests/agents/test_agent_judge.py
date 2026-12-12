@@ -82,6 +82,18 @@ def test_a_single_loop_sends_only_the_instruction(monkeypatch):
     assert "rate this answer" in calls[0]["messages"][0]["content"]
 
 
+def test_a_second_run_does_not_see_the_first(monkeypatch):
+    judge, calls = _judge(monkeypatch, max_loops=1)
+    judge.run(task="first answer")
+    second = judge.run(task="second answer")
+
+    sent = [m["content"] for m in calls[1]["messages"]]
+    assert len(sent) == 1, sent
+    assert "verdict-1" not in second
+    assert "first answer" not in second
+    assert "verdict-2" in second
+
+
 def test_usage_sums_every_call_across_runs(monkeypatch):
     judge, calls = _judge(monkeypatch, max_loops=2)
     assert judge.usage == empty_usage()
