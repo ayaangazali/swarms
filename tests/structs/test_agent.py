@@ -1804,6 +1804,31 @@ def test_failed_worker_keeps_its_error_instead_of_its_prompt():
     )
 
 
+def test_agent_that_spoke_last_is_not_handed_its_own_answer():
+    from swarms import Conversation
+    from swarms.structs.context_utils import (
+        NO_NEW_MESSAGES,
+        run_on_conversation,
+    )
+
+    requests = []
+    solo = _patched_agent("Solo")
+    solo.call_llm = lambda task=None, *a, **k: (
+        requests.append(k["messages"]) or "my answer"
+    )
+
+    conversation = Conversation()
+    conversation.add("User", "Plan the launch.")
+    run_on_conversation(solo, conversation)
+    run_on_conversation(solo, conversation)
+
+    assert [(m["role"], m["content"]) for m in requests[-1]] == [
+        ("user", "Plan the launch."),
+        ("assistant", "my answer"),
+        ("user", NO_NEW_MESSAGES),
+    ]
+
+
 def test_blank_reply_on_a_reused_agent_is_not_its_previous_answer():
     from swarms import Conversation
     from swarms.structs.context_utils import run_on_conversation
