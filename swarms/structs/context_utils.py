@@ -132,12 +132,12 @@ def split_last_turn(
     """
     if not messages:
         return [], fallback
-    if messages[-1]["role"] == "assistant":
-        return messages, fallback
     # A blank newest turn would reach Agent.run as an empty task, which it rejects
     task = messages[-1]["content"]
     if not str(task).strip():
         return messages[:-1], fallback
+    if messages[-1]["role"] == "assistant":
+        return messages, fallback
     return messages[:-1], task
 
 
