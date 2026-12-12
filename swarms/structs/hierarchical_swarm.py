@@ -702,11 +702,27 @@ class HierarchicalSwarm:
         except Exception as e:
             logger.error(f"Director report failed: {e}")
             return None
-        self.conversation.add(
-            role=synthesizer.agent_name, content=answer
-        )
+        self._add_director_turn(synthesizer.agent_name, answer)
 
         return answer
+
+    def _add_director_turn(self, role: str, content: Any) -> None:
+        """Record a director module's output where the director reads it.
+
+        The director's history leaves out rows under its own name, so
+        such a row also goes into the director's memory.
+
+        Args:
+            role: The name the output is recorded under.
+            content: The report or feedback.
+        """
+        self.conversation.add(role=role, content=content)
+
+        memory = getattr(self.director, "short_memory", None)
+        if memory is not None and role == getattr(
+            self.director, "agent_name", None
+        ):
+            memory.add(role=role, content=content)
 
     def feedback_director(self, outputs: list):
         """
@@ -726,9 +742,7 @@ class HierarchicalSwarm:
                     )
                 )
             )
-            self.conversation.add(
-                role=self.director.agent_name, content=output
-            )
+            self._add_director_turn(self.director.agent_name, output)
 
             return output
 

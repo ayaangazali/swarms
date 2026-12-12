@@ -16,6 +16,7 @@ from swarms.schemas.planner_worker_schemas import (
     CycleVerdict,
     PlannerTask,
 )
+from swarms.structs.conversation import Conversation
 from swarms.structs.hierarchical_swarm import (
     HierarchicalOrder,
     HierarchicalSwarm,
@@ -1759,6 +1760,38 @@ def test_director_reports_each_loop_and_closes_the_run():
     assert "report 1" in str(seen[1]["messages"])
     assert "Worker: second" in str(seen[1]["messages"])
     assert output == "report 2"
+
+
+def test_director_reads_its_loop_report_and_feedback():
+    seen = []
+    director = StubAgent(
+        "Director",
+        [_orders(("Worker", "go")), _orders(("Worker", "again"))],
+    )
+    director.short_memory = Conversation()
+    run = director.run
+
+    def record(*args, **kwargs):
+        seen.append(str(director.short_memory.conversation_history))
+        return run(*args, **kwargs)
+
+    director.run = record
+    swarm = make_recovery_swarm(
+        director,
+        [StubAgent("Worker", ["first", "second"])],
+        max_loops=2,
+        director_synthesis=True,
+    )
+    swarm.director_feedback_on = True
+    swarm._helpers["synthesis"] = StubAgent(
+        "Director", ["LOOP REPORT", "FINAL REPORT"]
+    )
+    swarm._helpers["feedback"] = StubAgent("Director", ["FEEDBACK"])
+
+    swarm.run("task")
+
+    assert "LOOP REPORT" in seen[1]
+    assert "FEEDBACK" in seen[1]
 
 
 def test_the_misspelled_names_still_import():
