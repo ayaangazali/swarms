@@ -1,3 +1,4 @@
+import re
 import traceback
 from typing import Dict, List, Optional
 
@@ -16,35 +17,30 @@ from swarms.utils.generate_id import generate_id
 
 def get_reward(input: str) -> int:
     """
-    Determines whether the input contains any positive evaluation keywords and returns a reward.
+    Reads the PASS or FAIL marker that ends a judge's verdict.
 
-    This function checks if the input string contains any of the following words (case-insensitive):
-    "correct", "good", "excellent", or "perfect". If any of these words are present, the function
-    returns 1 as a reward, otherwise it returns 0.
+    The last PASS or FAIL in the text, as a whole uppercase word,
+    decides the reward. Words such as correct or good are not read,
+    so a verdict like "This is incorrect." does not score 1.
 
     Args:
-        input (str): The input string to evaluate.
+        input (str): The judge's verdict.
 
     Returns:
-        int: 1 if a positive evaluation keyword is found, 0 otherwise.
+        int: 1 if the last marker is PASS, 0 if it is FAIL or there
+            is no marker.
 
     Example:
-        >>> get_reward("That is correct!")
+        >>> get_reward("The answer is right.\\nPASS")
         1
-        >>> get_reward("Needs improvement.")
+        >>> get_reward("This is incorrect.\\nFAIL")
+        0
+        >>> get_reward("That is correct!")
         0
     """
-    words = [
-        "correct",
-        "good",
-        "excellent",
-        "perfect",
-    ]
+    markers = re.findall(r"\b(PASS|FAIL)\b", input)
 
-    if any(word in input.lower() for word in words):
-        return 1
-    else:
-        return 0
+    return int(bool(markers) and markers[-1] == "PASS")
 
 
 def get_agent_judge_prompt() -> str:
@@ -246,6 +242,12 @@ class AgentJudge:
             for criterion, weight in self.evaluation_criteria.items():
                 criteria_str += f"- {criterion}: weight = {weight}\n"
             enhanced_prompt += criteria_str
+        if self.return_score:
+            enhanced_prompt += (
+                "\n\nEnd your evaluation with a final line that is "
+                "exactly PASS if the output is acceptable or FAIL "
+                "if it is not."
+            )
 
         return enhanced_prompt
 
@@ -371,7 +373,9 @@ class AgentJudge:
 
             # After all loops, return either the reward or the full conversation
             if self.return_score:
-                return get_reward(self.conversation.get_str())
+                return get_reward(
+                    self.conversation.get_final_message_content()
+                )
             else:
                 return self.conversation.get_str()
         except Exception as e:

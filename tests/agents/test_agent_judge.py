@@ -2,7 +2,7 @@
 
 import pytest
 
-from swarms.agents.agent_judge import AgentJudge
+from swarms.agents.agent_judge import AgentJudge, get_reward
 from swarms.structs.agent import Agent
 from swarms.utils.litellm_wrapper import empty_usage
 
@@ -95,6 +95,31 @@ def test_usage_sums_every_call_across_runs(monkeypatch):
         "input_tokens": 40,
         "total_tokens": 48,
     }
+
+
+def test_the_score_reads_the_verdict_marker_not_keywords(
+    monkeypatch,
+):
+    for text, score in [
+        ("This is incorrect.", 0),
+        ("Not good enough", 0),
+        ("Far from perfect", 0),
+        ("Close, but not quite.\nFAIL", 0),
+        ("The answer is right.\nPASS", 1),
+    ]:
+        assert get_reward(text) == score, text
+
+    for verdict, score in [
+        ("The output is wrong.", 0),
+        ("Wrong.\nFAIL", 0),
+        ("Right.\nPASS", 1),
+    ]:
+        monkeypatch.setattr(
+            Agent, "call_llm", lambda self, *a, v=verdict, **k: v
+        )
+        judge = AgentJudge(model_name="gpt-5.4", return_score=True)
+        task = "The correct value is 5 and the suite printed PASS."
+        assert judge.run(task=task) == score, verdict
 
 
 if __name__ == "__main__":
