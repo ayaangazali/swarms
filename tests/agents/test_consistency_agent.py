@@ -163,3 +163,16 @@ def test_eval_accepts_only_the_whole_answer(sample, accepted):
         result = agent.run("What is 2 + 2?", answer="4")
 
     assert (result is not None) is accepted
+
+
+def test_each_run_returns_only_its_own_task():
+    agent = SelfConsistencyAgent(num_samples=2)
+
+    with patch("swarms.agents.consistency_agent.Agent", _UsageAgent):
+        results = [agent.run("Q1")]
+        results += agent.batched_run(["Q2", "Q3"], max_workers=2)
+
+    assert [
+        [m["content"] for m in result if m["role"] == "User"]
+        for result in results
+    ] == [["Q1"], ["Q2"], ["Q3"]]
