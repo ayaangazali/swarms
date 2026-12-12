@@ -135,3 +135,30 @@ def test_ire_agent_usage_sums_every_call_across_runs(monkeypatch):
     agent.run("Plan a party")
     assert len(calls) == 2 * first
     assert agent.usage["total_tokens"] == 12 * len(calls)
+
+
+def test_ire_agent_each_run_starts_from_its_own_task():
+    from unittest.mock import patch
+
+    from swarms.structs.agent import Agent
+
+    requests = []
+
+    def fake_call_llm(self, task=None, *args, **kwargs):
+        requests.append(str(kwargs["messages"]))
+        return "Outcome: ok\nScore: 0.9\nErrors: none"
+
+    agent = IterativeReflectiveExpansion(max_loops=1)
+
+    with patch.object(Agent, "call_llm", fake_call_llm):
+        first = agent.run("Plan a picnic")
+        first_requests = len(requests)
+        second = agent.run("Fix a bike")
+
+    assert first[0]["content"] == "Plan a picnic"
+    assert second[0]["content"] == "Fix a bike"
+    assert len(second) == len(first)
+    assert not any(
+        "Plan a picnic" in request
+        for request in requests[first_requests:]
+    )
