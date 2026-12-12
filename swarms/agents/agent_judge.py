@@ -132,7 +132,7 @@ class AgentJudge:
 
     The AgentJudge acts as a quality control mechanism, providing objective assessments
     and feedback on various types of content, decisions, or outputs. It's based on research
-    in LLM-based evaluation systems and can maintain context across multiple evaluations.
+    in LLM-based evaluation systems. Context builds across the loops of one run; each run starts fresh.
 
     This implementation supports both single task evaluation and batch processing with
     iterative refinement capabilities.
