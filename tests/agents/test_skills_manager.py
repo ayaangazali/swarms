@@ -703,6 +703,18 @@ class TestSkillsReachTheModel:
         system = _system_text(requests[-1])
         assert system.count(SKILLS_PROMPT_HEADER.strip()) == 1
 
+    def test_run_selects_skills_for_a_non_string_task(self, agent):
+        requests, stub = _capture_requests()
+
+        with stub:
+            agent.run(
+                {
+                    "query": "Search the web for up to date information."
+                }
+            )
+
+        assert "web-search" in _system_text(requests[-1])
+
     def test_call_llm_does_not_mutate_the_callers_messages(
         self, agent
     ):
