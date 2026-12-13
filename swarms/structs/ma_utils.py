@@ -78,7 +78,7 @@ def list_all_agents(
         # Try to get a meaningful description or fallback to system prompt
         agent_desc = getattr(agent, "description", None)
         if not agent_desc:
-            agent_desc = getattr(agent, "system_prompt", "")
+            agent_desc = getattr(agent, "system_prompt", None) or ""
             if len(agent_desc) > 50:
                 agent_desc = agent_desc[:50] + "..."
         all_agents += f"| {agent_name} | {agent_desc} |\n"
@@ -88,20 +88,13 @@ def list_all_agents(
         "Collaborate effectively by assigning tasks according to these roles."
     )
 
-    if add_to_conversation:
-        # Add the agent information to the conversation
-        conversation.add(
-            role="System",
-            content=all_agents,
-        )
-
-        return None
-
-    elif add_collaboration_prompt:
+    if add_collaboration_prompt:
         all_agents += get_multi_agent_collaboration_prompt_one(
             agents=all_agents
         )
-        return all_agents
+
+    if add_to_conversation and conversation is not None:
+        conversation.add(role="System", content=all_agents)
 
     return all_agents
 

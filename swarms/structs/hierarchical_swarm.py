@@ -219,6 +219,7 @@ class HierarchicalSwarm:
             agents=self.agents,
             conversation=self.conversation,
             add_to_conversation=True,
+            add_collaboration_prompt=False,
         )
 
         if self.add_collaboration_prompt:
@@ -601,6 +602,7 @@ class HierarchicalSwarm:
                 agents=self.agents,
                 conversation=self.conversation,
                 add_to_conversation=True,
+                add_collaboration_prompt=False,
             )
 
             if task is not None:
