@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -156,3 +157,43 @@ def test_construction_leaves_the_prompt_builders_intact():
     ):
         assert builder.cache_info().maxsize == 128
         inspect.signature(builder)
+
+
+def test_run_records_verdicts_in_dimension_order_on_calling_thread():
+    council = CouncilAsAJudge(model_name="gpt-5.4-mini")
+    judges = list(council.judge_agents.values())
+    council.max_workers = len(judges)
+    done = [threading.Event() for _ in judges]
+    finished = []
+
+    def judge_run(i):
+        def run(task, *args, **kwargs):
+            if i + 1 < len(judges):
+                done[i + 1].wait(timeout=5)
+            finished.append(judges[i].agent_name)
+            done[i].set()
+            return f"verdict-{i}"
+
+        return run
+
+    for i, judge in enumerate(judges):
+        judge.run = judge_run(i)
+    council.aggregator_agent.run = lambda task, *a, **k: "report"
+
+    writers = []
+    original_add = council.conversation.add
+
+    def add(*args, **kwargs):
+        writers.append(threading.current_thread())
+        return original_add(*args, **kwargs)
+
+    council.conversation.add = add
+    council.run("T")
+
+    names = [judge.agent_name for judge in judges]
+    roles = [
+        m["role"] for m in council.conversation.conversation_history
+    ]
+    assert finished == names[::-1]
+    assert roles[1:-1] == names
+    assert set(writers) == {threading.main_thread()}
