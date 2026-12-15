@@ -349,7 +349,7 @@ class CouncilAsAJudge:
                 build_judge_prompt(dim, task), messages=[]
             )
 
-            return dim, result.strip()
+            return dim, result
         except Exception as e:
             raise DimensionEvaluationError(
                 f"Failed to evaluate dimension {dim}: {str(e)}"
