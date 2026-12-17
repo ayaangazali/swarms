@@ -52,3 +52,26 @@ def test_each_task_gets_its_own_conversation():
         ["a", "answer to a"],
         ["b", "answer to b"],
     ]
+
+
+class RememberingRouter:
+    barrier = threading.Barrier(2, timeout=10)
+
+    def __init__(self):
+        self.tasks = []
+
+    def run(self, task):
+        self.tasks.append(task)
+        self.barrier.wait()
+        return Router().run(self.tasks[-1])
+
+
+def test_concurrent_tasks_do_not_share_the_router_agent():
+    swarm = HybridHierarchicalClusterSwarm(swarms=[Writers()])
+    swarm.router_agent = RememberingRouter()
+
+    assert [contents(r) for r in swarm.batched_run(["a", "b"])] == [
+        ["a", "answer to a"],
+        ["b", "answer to b"],
+    ]
+    assert swarm.router_agent.tasks == []

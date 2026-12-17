@@ -3,7 +3,10 @@ from typing import Callable, List, Union
 
 from swarms.structs.agent import Agent
 from swarms.structs.conversation import Conversation
-from swarms.structs.execution_utils import run_concurrently
+from swarms.structs.execution_utils import (
+    copy_member,
+    run_concurrently,
+)
 from swarms.structs.multi_agent_exec import get_swarms_info
 from swarms.structs.swarm_router import SwarmRouter
 from swarms.structs.usage_utils import total_usage
@@ -210,13 +213,16 @@ class HybridHierarchicalClusterSwarm:
             raise ValueError(f"Swarm '{swarm_name}' not found.")
 
     def _copy_for_task(self) -> "HybridHierarchicalClusterSwarm":
-        """Copy the swarm with its own conversation for one concurrent task.
+        """Copy the swarm with its own conversation, router agent and
+        swarms for one concurrent task.
 
         Returns:
             HybridHierarchicalClusterSwarm: The copy.
         """
         swarm = copy.copy(self)
         swarm.conversation = Conversation()
+        swarm.router_agent = copy_member(self.router_agent)
+        swarm.swarms = [copy_member(member) for member in self.swarms]
 
         return swarm
 
