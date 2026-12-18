@@ -233,6 +233,40 @@ class TestSubagentRegistry:
         assert isinstance(tasks[task_id], SubagentTask)
         reg.shutdown()
 
+    def test_readers_see_a_snapshot_when_spawn_runs_mid_iteration(
+        self,
+    ):
+        reg = SubagentRegistry()
+        agent = make_agent("mid-iteration-agent", reply="spawned")
+
+        class SpawningTask:
+            def __init__(self, result):
+                self.result = result
+                self.error = None
+                self.future = None
+                self.spawned_id = None
+
+            @property
+            def status(self):
+                if self.spawned_id is None:
+                    self.spawned_id = reg.spawn(agent, "racer")
+                return TaskStatus.COMPLETED
+
+        results_trap = SpawningTask("from get_results")
+        reg._tasks["task-results-trap"] = results_trap
+        results = reg.get_results()
+
+        gather_trap = SpawningTask("from gather")
+        reg._tasks["task-gather-trap"] = gather_trap
+        gathered = reg.gather()
+        reg.shutdown()
+
+        assert results_trap.spawned_id is not None
+        assert gather_trap.spawned_id is not None
+        assert results["task-results-trap"] == "from get_results"
+        assert "from gather" in gathered
+        assert "spawned" in gathered
+
     def test_concurrent_spawns(self):
         reg = SubagentRegistry()
         agents = [make_agent(f"concurrent-{i}") for i in range(10)]
