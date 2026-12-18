@@ -434,6 +434,31 @@ class TestDuplicateAgentNames:
         # Both are in the router
         assert len(ns["swarm"].agents) == 2
 
+    def test_three_duplicate_names_each_get_their_own_variable(
+        self,
+    ):
+        config = {
+            "agents": [
+                {"agent_name": "Worker", "system_prompt": "First."},
+                {"agent_name": "Worker", "system_prompt": "Second."},
+                {"agent_name": "Worker", "system_prompt": "Third."},
+            ],
+            "swarm_architecture": {
+                "name": "Dup-Test",
+                "description": "Test",
+                "swarm_type": "SequentialWorkflow",
+            },
+        }
+        _, source = _generate_file(config=config)
+        ns = _exec_generated_code(source)
+
+        prompts = [
+            ns[name].system_prompt
+            for name in ("worker", "worker_2", "worker_3")
+        ]
+        assert prompts == ["First.", "Second.", "Third."]
+        assert len(ns["swarm"].agents) == 3
+
 
 class TestMultilinePrompts:
     """System prompts with newlines should produce valid, executable code."""
