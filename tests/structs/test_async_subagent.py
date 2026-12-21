@@ -233,6 +233,45 @@ class TestSubagentRegistry:
         assert isinstance(tasks[task_id], SubagentTask)
         reg.shutdown()
 
+    @pytest.mark.parametrize("reader", ["get_results", "gather"])
+    def test_readers_survive_a_spawn_from_another_thread(
+        self, reader
+    ):
+        reg = SubagentRegistry()
+        agent = MagicMock(agent_name="snapshot-agent")
+        agent.run.return_value = "late done"
+        spawns = []
+
+        def spawn_on_another_thread():
+            if spawns:
+                return
+            spawns.append(None)
+            spawner = threading.Thread(
+                target=reg.spawn, args=(agent, "late task")
+            )
+            spawner.start()
+            spawner.join()
+
+        class SpawnWhenStatusIsRead:
+            result = "early done"
+            error = None
+            future = None
+
+            @property
+            def status(self):
+                spawn_on_another_thread()
+                return TaskStatus.COMPLETED
+
+        reg._tasks["early-1"] = SpawnWhenStatusIsRead()
+        reg._tasks["early-2"] = SpawnWhenStatusIsRead()
+
+        collected = getattr(reg, reader)()
+
+        assert len(spawns) == 1
+        assert len(collected) == 2
+        assert len(reg.tasks) == 3
+        reg.shutdown()
+
     def test_concurrent_spawns(self):
         reg = SubagentRegistry()
         agents = [make_agent(f"concurrent-{i}") for i in range(10)]
