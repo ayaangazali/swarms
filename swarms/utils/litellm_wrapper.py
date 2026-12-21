@@ -75,6 +75,17 @@ class NetworkConnectionError(Exception):
     """
 
 
+class EmptyChoicesError(Exception):
+    """
+    Exception raised when a completion response carries no choices.
+
+    Content filtering and some provider error replies come back with a
+    success status and an empty choices list, so there is no message to
+    read. This exception names that cause instead of letting the output
+    handlers fail with an opaque IndexError.
+    """
+
+
 def gemini_output_img_handler(response: any):
     """
     Handle Gemini model output that may contain a base64-encoded image string.
@@ -1482,6 +1493,45 @@ class LiteLLM:
                 return False
         return True
 
+    def _require_choices(self, response: any) -> None:
+        """Raise when a completion response carries no choices.
+
+        Args:
+            response: The completion response to check.
+
+        Returns:
+            None.
+
+        Raises:
+            EmptyChoicesError: When the response has no choices, with
+                whatever the provider sent in place of a completion.
+        """
+        if _field(response, "choices"):
+            return
+
+        details = []
+
+        for name in (
+            "id",
+            "model",
+            "finish_reason",
+            "prompt_filter_results",
+        ):
+            value = _field(response, name)
+            if value is not None:
+                details.append(f"{name}={value!r}")
+
+        message = (
+            f"{self.model_name} returned no choices: the provider "
+            "accepted the request but sent back no completion, which "
+            "happens on content filtering and on some error replies."
+        )
+
+        if details:
+            message = f"{message} Response: {', '.join(details)}."
+
+        raise EmptyChoicesError(message)
+
     def _process_response(self, response: any):
         """
         Route a completion response to the right output handler based on
@@ -1496,6 +1546,8 @@ class LiteLLM:
         # Streaming: hand back the generator, with usage recorded as it drains
         if self.stream:
             return self._track_streaming_usage(response)
+
+        self._require_choices(response)
 
         # Before the reasoning branch: reasoning models still emit tool_calls, which would be dropped.
         if self.tools_list_dictionary is not None and getattr(

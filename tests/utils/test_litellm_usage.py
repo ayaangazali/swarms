@@ -8,6 +8,7 @@ import pytest
 
 from swarms.utils import llm_backend
 from swarms.utils.litellm_wrapper import (
+    EmptyChoicesError,
     LiteLLM,
     NetworkConnectionError,
     empty_usage,
@@ -351,3 +352,41 @@ def test_arun_raises_network_connection_error():
         with pytest.raises(NetworkConnectionError) as exc_info:
             asyncio.run(llm.arun("hi"))
     assert exc_info.value.__cause__ is error
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {
+            "tools_list_dictionary": [
+                {
+                    "type": "function",
+                    "function": {"name": "search"},
+                }
+            ]
+        },
+        {"reasoning_enabled": True},
+        {"model_name": "gemini/gemini-2.0-flash"},
+    ],
+)
+def test_run_raises_empty_choices_error(overrides):
+    response = SimpleNamespace(
+        id="chatcmpl-filtered",
+        model="gpt-5.4-mini",
+        choices=[],
+        usage=None,
+        prompt_filter_results=[{"prompt_index": 0}],
+    )
+    llm = LiteLLM(**{"model_name": "gpt-5.4-mini", **overrides})
+
+    with patch(
+        "swarms.utils.litellm_wrapper.completion",
+        return_value=response,
+    ):
+        with pytest.raises(EmptyChoicesError) as exc_info:
+            llm.run("hi")
+
+    assert "returned no choices" in str(exc_info.value)
+    assert "id='chatcmpl-filtered'" in str(exc_info.value)
+    assert "prompt_filter_results" in str(exc_info.value)

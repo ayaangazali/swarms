@@ -15,6 +15,7 @@ from swarms.utils.index import (
 )
 from swarms.utils.litellm_tokenizer import count_tokens
 from swarms.utils.litellm_wrapper import (
+    EmptyChoicesError,
     LiteLLM,
     NetworkConnectionError,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "count_tokens",
     "HistoryOutputType",
     "history_output_formatter",
+    "EmptyChoicesError",
     "LiteLLM",
     "NetworkConnectionError",
     "exists",
