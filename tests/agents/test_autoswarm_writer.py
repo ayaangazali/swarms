@@ -430,6 +430,21 @@ class TestDuplicateAgentNames:
         # Both are in the router
         assert len(ns["swarm"].agents) == 2
 
+    def test_four_agents_with_one_name_all_reach_the_router(self):
+        prompts = ["First.", "Second.", "Third.", "Fourth."]
+        config = {
+            "agents": [
+                {"agent_name": "Worker", "system_prompt": prompt}
+                for prompt in prompts
+            ]
+        }
+        _, source = _generate_file(config=config)
+        agents = _exec_generated_code(source)["swarm"].agents
+
+        assert len(agents) == len(prompts)
+        for agent, prompt in zip(agents, prompts):
+            assert prompt in agent.system_prompt
+
 
 class TestMultilinePrompts:
     """System prompts with newlines should produce valid, executable code."""
