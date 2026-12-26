@@ -3,7 +3,15 @@ import runpy
 import sys
 from datetime import date
 from enum import Enum
-from typing import Annotated, Any, ForwardRef, List, Optional
+from typing import (
+    Annotated,
+    Any,
+    Dict,
+    ForwardRef,
+    List,
+    Optional,
+    Tuple,
+)
 from unittest.mock import patch
 
 import pytest
@@ -433,6 +441,9 @@ SHIPPED = Parcel(sku="A1", qty=2, ship=date(2026, 12, 26))
         (int, 3.7, 3.7),
         (Annotated[Optional[int], "Count"], "many", "many"),
         (int | str, [1], [1]),
+        (List[str], [1], [1]),
+        (Optional[Dict[str, Any]], "text", "text"),
+        (Tuple[int, ...], "text", "text"),
         (str, None, None),
         (Parcel, None, None),
         (str, "\ud800", "\ud800"),

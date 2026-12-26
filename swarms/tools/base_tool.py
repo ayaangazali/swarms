@@ -71,22 +71,28 @@ class ToolTypeHintError(BaseToolError):
 
 
 def _is_plain_json_type(annotation: Any) -> bool:
-    """Check whether an annotation is only str, int, float, bool or None.
+    """Check whether an annotation is made only of plain JSON types.
+
+    Those are str, int, float, bool, None and Any, and a list, dict, tuple,
+    set or union of them.
 
     Args:
-        annotation: The annotation, which may be Annotated or a union.
+        annotation: The annotation, which may be Annotated.
 
     Returns:
         bool: True if every type in the annotation is a plain JSON type.
     """
     origin = get_origin(annotation)
+    args = get_args(annotation)
+    containers = (list, dict, tuple, set)
 
     if origin is Annotated:
-        return _is_plain_json_type(get_args(annotation)[0])
-    if origin in (Union, UnionType):
-        return all(map(_is_plain_json_type, get_args(annotation)))
+        return _is_plain_json_type(args[0])
+    if origin in (Union, UnionType, *containers):
+        return all(map(_is_plain_json_type, args))
 
-    return annotation in (str, int, float, bool, NoneType)
+    scalars = (str, int, float, bool, NoneType, Any, Ellipsis)
+    return annotation in (*scalars, *containers)
 
 
 class BaseTool(BaseModel):
@@ -638,8 +644,9 @@ class BaseTool(BaseModel):
 
         Arguments are converted to the types the function declares. A call
         whose arguments do not fit is not run, and its result is an error
-        that names each field. A value that does not fit a parameter of only
-        str, int, float or bool is passed on unchanged.
+        that names each field. A value that does not fit a parameter made
+        only of plain JSON types, such as str or a list of str, is passed on
+        unchanged.
 
         Args:
             api_response (Union[Dict[str, Any], str, List[Any]]): The API response containing function calls
@@ -1182,7 +1189,7 @@ class BaseTool(BaseModel):
         A value is passed on unchanged when its parameter has no annotation
         or one Pydantic cannot handle, when it is None and the parameter has
         a default, when it is an int equal to the converted number, or when
-        it does not fit a parameter of only str, int, float or bool.
+        it does not fit a parameter made only of plain JSON types.
 
         Args:
             func: The function about to be called.
