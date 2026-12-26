@@ -1,11 +1,16 @@
 import json
 import runpy
 import sys
-from typing import Annotated, ForwardRef, Optional
+from datetime import date
+from enum import Enum
+from typing import Annotated, Any, ForwardRef, List, Optional
+from unittest.mock import patch
 
 import pytest
+from litellm import ModelResponse
 from pydantic import BaseModel
 
+from swarms import Agent
 from swarms.tools import py_func_to_openai_func_str
 from swarms.tools.base_tool import (
     BaseTool,
@@ -394,6 +399,117 @@ def test_tool_call_objects_return_results_in_call_order(sequential):
 
     assert raw == [5, {"location": "Paris", "unit": "celsius"}]
     assert text[0] == "Function 'add_numbers' result:\n5"
+
+
+class Size(str, Enum):
+    SMALL = "small"
+
+
+class Parcel(BaseModel):
+    sku: str
+    qty: int
+    ship: Optional[date] = None
+
+
+PARCEL = {"sku": "A1", "qty": 2, "ship": "2026-12-26"}
+SHIPPED = Parcel(sku="A1", qty=2, ship=date(2026, 12, 26))
+
+
+@pytest.mark.parametrize(
+    "annotation, value, expected",
+    [
+        (Parcel, PARCEL, SHIPPED),
+        (Optional[Parcel], PARCEL, SHIPPED),
+        (List[Parcel], [PARCEL], [SHIPPED]),
+        (Annotated[Parcel, "The parcel"], PARCEL, SHIPPED),
+        (date, "2026-12-26", date(2026, 12, 26)),
+        (Size, "small", Size.SMALL),
+        (int, "5", 5),
+        (int, 5.0, 5),
+        (int, True, True),
+        (float, 5, 5),
+        (str, "5", "5"),
+        (str, None, None),
+        (str, "\ud800", "\ud800"),
+        ("Unknown", PARCEL, PARCEL),
+        (SdkToolCall, PARCEL, PARCEL),
+        (None, PARCEL, PARCEL),
+    ],
+)
+def test_arguments_reach_the_tool_as_the_declared_type(
+    annotation: Any, value: Any, expected: Any
+) -> None:
+    def echo(item=None):
+        """Return the item."""
+        return item
+
+    if annotation is not None:
+        echo.__annotations__["item"] = annotation
+
+    result = BaseTool(
+        tools=[echo]
+    ).execute_function_calls_from_api_response(
+        [SdkToolCall("c1", "echo", {"item": value})],
+        return_as_string=False,
+    )[
+        0
+    ]
+
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+def test_invalid_arguments_are_returned_to_the_model_once() -> None:
+    ran = []
+
+    def pack(parcel: Parcel) -> str:
+        """Pack a parcel."""
+        ran.append("pack")
+        return "packed"
+
+    def ring() -> str:
+        """Ring the bell."""
+        ran.append("ring")
+        return "rang"
+
+    calls = [
+        {
+            "id": name,
+            "type": "function",
+            "function": {
+                "name": name,
+                "arguments": json.dumps(arguments),
+            },
+        }
+        for name, arguments in [
+            ("pack", {"parcel": {"sku": "A1", "qty": "two"}}),
+            ("ring", {}),
+        ]
+    ]
+    replies = [
+        {"role": "assistant", "tool_calls": calls},
+        {"role": "assistant", "content": "done"},
+    ]
+    requests = []
+
+    def completion(**params: Any) -> ModelResponse:
+        requests.append(params["messages"])
+        return ModelResponse(choices=[{"message": replies.pop(0)}])
+
+    agent = Agent(tools=[pack, ring], max_loops=2, print_on=False)
+    with patch("swarms.utils.litellm_wrapper.completion", completion):
+        agent.run("Pack it.")
+
+    answers = {
+        message["tool_call_id"]: message["content"]
+        for message in requests[1]
+        if message["role"] == "tool"
+    }
+    assert ran == ["ring"]
+    assert "parcel.qty: Input should be a valid integer" in (
+        answers["pack"]
+    )
+    assert "rang" in answers["ring"]
 
 
 def run_all_tests():

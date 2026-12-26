@@ -3,11 +3,18 @@ from collections.abc import Iterator
 from typing import Any, Callable, Dict, List, Optional, Union
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from pydantic import BaseModel, Field
+from pydantic import (
+    BaseModel,
+    Field,
+    PydanticUserError,
+    TypeAdapter,
+    ValidationError,
+)
 
 from swarms.tools.py_func_to_openai_func_str import (
     convert_multiple_functions_to_openai_function_schema,
     get_openai_function_schema_from_func,
+    get_typed_signature,
 )
 from swarms.tools.pydantic_to_json import (
     base_model_to_openai_function,
@@ -608,6 +615,10 @@ class BaseTool(BaseModel):
         - Parallel function execution with concurrent.futures or sequential execution
         - Multiple function calls in a single response
 
+        Arguments are converted to the types the function declares. A call
+        whose arguments do not fit is not run, and its result is an error
+        that names each field.
+
         Args:
             api_response (Union[Dict[str, Any], str, List[Any]]): The API response containing function calls
             sequential (bool): If True, execute functions sequentially. If False, execute in parallel (default)
@@ -1121,6 +1132,14 @@ class BaseTool(BaseModel):
         else:
             raise ToolNotFoundError(f"Function {name} not found")
 
+        if isinstance(arguments, dict):
+            try:
+                arguments = self._convert_arguments(func, arguments)
+            except ToolValidationError as error:
+                message = f"Error: {name} was not run. {error}"
+                logger.warning(message)
+                return message
+
         # Execute the function
         try:
             if isinstance(arguments, dict):
@@ -1132,6 +1151,74 @@ class BaseTool(BaseModel):
             raise ToolExecutionError(
                 f"Error executing function {name}: {e}"
             ) from e
+
+    def _convert_arguments(
+        self, func: Callable[..., Any], arguments: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Convert JSON arguments to the types a function declares.
+
+        A value is passed on unchanged when its parameter has no annotation
+        or one Pydantic cannot handle, when it is None and so is the
+        default, or when it is an int equal to the converted number.
+
+        Args:
+            func: The function about to be called.
+            arguments: The parsed JSON arguments, keyed by parameter name.
+
+        Returns:
+            Dict[str, Any]: The arguments to call the function with.
+
+        Raises:
+            ToolValidationError: If any value does not fit its declared type.
+        """
+        try:
+            parameters = get_typed_signature(func).parameters
+        except Exception:
+            return arguments
+
+        converted = dict(arguments)
+        problems = []
+
+        for name, value in arguments.items():
+            parameter = parameters.get(name)
+            if (
+                parameter is None
+                or parameter.annotation is parameter.empty
+                or (value is None and parameter.default is None)
+            ):
+                continue
+
+            try:
+                adapter = TypeAdapter(parameter.annotation)
+                value_json = json.dumps(
+                    value, ensure_ascii=False
+                ).encode()
+            except Exception:
+                continue
+
+            try:
+                result = adapter.validate_json(value_json)
+            except PydanticUserError:
+                continue
+            except ValidationError as error:
+                for detail in error.errors():
+                    field = ".".join(map(str, (name, *detail["loc"])))
+                    problems.append(f"{field}: {detail['msg']}")
+                continue
+
+            if not (
+                isinstance(value, int)
+                and type(result) in (int, float)
+                and result == value
+            ):
+                converted[name] = result
+
+        if problems:
+            raise ToolValidationError(
+                f"Invalid arguments: {'; '.join(problems)}"
+            )
+
+        return converted
 
     def _extract_function_calls_from_tool_call_objects(
         self, tool_calls: List[Any]
