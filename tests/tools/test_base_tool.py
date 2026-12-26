@@ -429,7 +429,12 @@ SHIPPED = Parcel(sku="A1", qty=2, ship=date(2026, 12, 26))
         (int, True, True),
         (float, 5, 5),
         (str, "5", "5"),
+        (str, 5, 5),
+        (int, 3.7, 3.7),
+        (Annotated[Optional[int], "Count"], "many", "many"),
+        (int | str, [1], [1]),
         (str, None, None),
+        (Parcel, None, None),
         (str, "\ud800", "\ud800"),
         ("Unknown", PARCEL, PARCEL),
         (SdkToolCall, PARCEL, PARCEL),
@@ -439,7 +444,7 @@ SHIPPED = Parcel(sku="A1", qty=2, ship=date(2026, 12, 26))
 def test_arguments_reach_the_tool_as_the_declared_type(
     annotation: Any, value: Any, expected: Any
 ) -> None:
-    def echo(item=None):
+    def echo(item="unset"):
         """Return the item."""
         return item
 
@@ -474,16 +479,17 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
 
     calls = [
         {
-            "id": name,
+            "id": call_id,
             "type": "function",
             "function": {
                 "name": name,
                 "arguments": json.dumps(arguments),
             },
         }
-        for name, arguments in [
-            ("pack", {"parcel": {"sku": "A1", "qty": "two"}}),
-            ("ring", {}),
+        for call_id, name, arguments in [
+            ("bad", "pack", {"parcel": {"sku": "A1", "qty": "two"}}),
+            ("null", "pack", {"parcel": None}),
+            ("ring", "ring", {}),
         ]
     ]
     replies = [
@@ -507,8 +513,9 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
     }
     assert ran == ["ring"]
     assert "parcel.qty: Input should be a valid integer" in (
-        answers["pack"]
+        answers["bad"]
     )
+    assert "parcel: Input should be an object" in answers["null"]
     assert "rang" in answers["ring"]
 
 

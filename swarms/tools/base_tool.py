@@ -1,5 +1,6 @@
 import json
 from collections.abc import Iterator
+from types import NoneType, UnionType
 from typing import Any, Callable, Dict, List, Optional, Union
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -10,6 +11,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
 )
+from typing_extensions import Annotated, get_args, get_origin
 
 from swarms.tools.py_func_to_openai_func_str import (
     convert_multiple_functions_to_openai_function_schema,
@@ -66,6 +68,25 @@ class ToolTypeHintError(BaseToolError):
     """Raised when tool type hints are missing or invalid."""
 
     pass
+
+
+def _is_plain_json_type(annotation: Any) -> bool:
+    """Check whether an annotation is only str, int, float, bool or None.
+
+    Args:
+        annotation: The annotation, which may be Annotated or a union.
+
+    Returns:
+        bool: True if every type in the annotation is a plain JSON type.
+    """
+    origin = get_origin(annotation)
+
+    if origin is Annotated:
+        return _is_plain_json_type(get_args(annotation)[0])
+    if origin in (Union, UnionType):
+        return all(map(_is_plain_json_type, get_args(annotation)))
+
+    return annotation in (str, int, float, bool, NoneType)
 
 
 class BaseTool(BaseModel):
@@ -617,7 +638,8 @@ class BaseTool(BaseModel):
 
         Arguments are converted to the types the function declares. A call
         whose arguments do not fit is not run, and its result is an error
-        that names each field.
+        that names each field. A value that does not fit a parameter of only
+        str, int, float or bool is passed on unchanged.
 
         Args:
             api_response (Union[Dict[str, Any], str, List[Any]]): The API response containing function calls
@@ -1158,8 +1180,9 @@ class BaseTool(BaseModel):
         """Convert JSON arguments to the types a function declares.
 
         A value is passed on unchanged when its parameter has no annotation
-        or one Pydantic cannot handle, when it is None and so is the
-        default, or when it is an int equal to the converted number.
+        or one Pydantic cannot handle, when it is None and the parameter has
+        a default, when it is an int equal to the converted number, or when
+        it does not fit a parameter of only str, int, float or bool.
 
         Args:
             func: The function about to be called.
@@ -1169,7 +1192,7 @@ class BaseTool(BaseModel):
             Dict[str, Any]: The arguments to call the function with.
 
         Raises:
-            ToolValidationError: If any value does not fit its declared type.
+            ToolValidationError: If any other value does not fit.
         """
         try:
             parameters = get_typed_signature(func).parameters
@@ -1184,7 +1207,10 @@ class BaseTool(BaseModel):
             if (
                 parameter is None
                 or parameter.annotation is parameter.empty
-                or (value is None and parameter.default is None)
+                or (
+                    value is None
+                    and parameter.default is not parameter.empty
+                )
             ):
                 continue
 
@@ -1201,6 +1227,8 @@ class BaseTool(BaseModel):
             except PydanticUserError:
                 continue
             except ValidationError as error:
+                if _is_plain_json_type(parameter.annotation):
+                    continue
                 for detail in error.errors():
                     field = ".".join(map(str, (name, *detail["loc"])))
                     problems.append(f"{field}: {detail['msg']}")
