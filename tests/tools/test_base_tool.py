@@ -1,6 +1,7 @@
 import json
 import runpy
 import sys
+from dataclasses import dataclass
 from datetime import date
 from enum import Enum
 from typing import (
@@ -430,6 +431,14 @@ class Stamp(BaseModel, strict=True, defer_build=True):
     day: date
 
 
+@dataclass
+class Crate:
+    kg: int
+
+    def __post_init__(self):
+        raise TypeError("no scale")
+
+
 class Tag(TypedDict):
     name: str
 
@@ -451,6 +460,8 @@ UNCHANGED = [
     (FrozenSet[str], ["a", "a"]),
     (Dict[int, str], {"1": "a"}),
     (Iterable[str], ["a"]),
+    (Iterable[Stamp], [{"day": "2026-12-26"}]),
+    (Dict[str, Iterable[Parcel]], {"a": [PARCEL]}),
     (Sequence[str], "text"),
     (NewType("Count", int), "many"),
     (Literal["a"], "b"),
@@ -471,7 +482,6 @@ UNCHANGED = [
         (Annotated[Parcel, "The parcel"], PARCEL, SHIPPED),
         (List[Parcel], [PARCEL], [SHIPPED]),
         (Dict[str, Parcel], {"a": PARCEL}, {"a": SHIPPED}),
-        (Iterable[Parcel], [PARCEL], [SHIPPED]),
         (
             Stamp,
             {"day": "2026-12-26"},
@@ -513,10 +523,15 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
         ran.append("pack")
         return "packed"
 
-    def ring(day: date) -> dict:
+    def weigh(crate: Crate) -> str:
+        """Weigh a crate."""
+        ran.append("weigh")
+        return "weighed"
+
+    def ring(day: date) -> list:
         """Ring the bell on a day."""
         ran.append("ring")
-        return {"day": day}
+        return [{day: "rang"}]
 
     calls = [
         {
@@ -530,6 +545,7 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
         for call_id, name, arguments in [
             ("bad", "pack", {"parcel": {"sku": "A1", "qty": "two"}}),
             ("null", "pack", {"parcel": None}),
+            ("crash", "weigh", {"crate": {"kg": 1}}),
             ("ring", "ring", {"day": "2026-12-26"}),
         ]
     ]
@@ -543,7 +559,9 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
         requests.append(params["messages"])
         return ModelResponse(choices=[{"message": replies.pop(0)}])
 
-    agent = Agent(tools=[pack, ring], max_loops=2, print_on=False)
+    agent = Agent(
+        tools=[pack, weigh, ring], max_loops=2, print_on=False
+    )
     with patch("swarms.utils.litellm_wrapper.completion", completion):
         agent.run("Pack it.")
 
@@ -557,7 +575,8 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
         answers["bad"]
     )
     assert "parcel: Input should be an object" in answers["null"]
-    assert '"day": "2026-12-26"' in answers["ring"]
+    assert "crate: TypeError: no scale" in answers["crash"]
+    assert '"2026-12-26": "rang"' in answers["ring"]
 
 
 def run_all_tests():

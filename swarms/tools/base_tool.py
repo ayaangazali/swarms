@@ -63,29 +63,52 @@ class ToolTypeHintError(BaseToolError):
     pass
 
 
-def _needs_conversion(schema: Any) -> bool:
-    """Check whether a type holds something JSON cannot carry.
+_CONVERTED_TYPES = (
+    "model",
+    "dataclass",
+    "enum",
+    "date",
+    "datetime",
+    "time",
+    "timedelta",
+)
+
+
+def _schema_types(schema: Any) -> Iterator[Any]:
+    """Yield each type in a Pydantic core schema, without entering models.
 
     Args:
-        schema: The Pydantic core schema of the type, or a part of it.
+        schema: The core schema, or a part of it.
+
+    Yields:
+        Any: The type named by each part, such as list or date.
+    """
+    parts = schema if isinstance(schema, (list, tuple)) else ()
+
+    if isinstance(schema, Mapping):
+        yield schema.get("type")
+        if schema.get("type") not in ("model", "dataclass"):
+            parts = schema.values()
+
+    for part in parts:
+        yield from _schema_types(part)
+
+
+def _dump_result(result: Any) -> str:
+    """Write a tool's dict or list result as JSON text.
+
+    Args:
+        result: The result, which may hold models, enums or dates.
 
     Returns:
-        bool: True if it holds a model, dataclass, enum, date or time.
+        str: The indented JSON.
     """
-    if isinstance(schema, Mapping):
-        return schema.get("type") in (
-            "model",
-            "dataclass",
-            "enum",
-            "date",
-            "datetime",
-            "time",
-            "timedelta",
-        ) or any(map(_needs_conversion, schema.values()))
-
-    return isinstance(schema, (list, tuple)) and any(
-        map(_needs_conversion, schema)
-    )
+    try:
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except TypeError:
+        return json.dumps(
+            to_jsonable_python(result), indent=2, ensure_ascii=False
+        )
 
 
 class BaseTool(BaseModel):
@@ -636,8 +659,9 @@ class BaseTool(BaseModel):
         - Multiple function calls in a single response
 
         An argument declared as a model, dataclass, enum, date or time, or as
-        a container of them, is converted. If it does not fit, the call is
-        not run and its result is an error that names each field.
+        a container of them other than an Iterable, is converted. If it does
+        not fit, the call is not run and its result is an error that names
+        each field.
 
         Args:
             api_response (Union[Dict[str, Any], str, List[Any]]): The API response containing function calls
@@ -1177,8 +1201,9 @@ class BaseTool(BaseModel):
     ) -> Dict[str, Any]:
         """Convert the arguments whose declared type JSON cannot carry.
 
-        Every other value is passed on unchanged, and so is None for a
-        parameter that has a default.
+        Every other value is passed on unchanged, and so are None for a
+        parameter that has a default and any value for an Iterable, which
+        Pydantic would turn into an iterator that can be read once.
 
         Args:
             func: The function about to be called.
@@ -1208,27 +1233,30 @@ class BaseTool(BaseModel):
 
             try:
                 adapter = TypeAdapter(parameter.annotation)
-                if not _needs_conversion(adapter.core_schema):
-                    continue
+                types = list(_schema_types(adapter.core_schema))
             except Exception:
+                continue
+
+            if "generator" in types or not any(
+                kind in _CONVERTED_TYPES for kind in types
+            ):
                 continue
 
             try:
                 try:
-                    result = adapter.validate_python(value)
+                    converted[name] = adapter.validate_python(value)
                 except ValidationError:
-                    result = adapter.validate_json(
+                    converted[name] = adapter.validate_json(
                         json.dumps(value, default=str)
                     )
-                converted[name] = (
-                    list(result)
-                    if isinstance(result, Iterator)
-                    else result
-                )
             except ValidationError as error:
                 for detail in error.errors():
                     field = ".".join(map(str, (name, *detail["loc"])))
                     problems.append(f"{field}: {detail['msg']}")
+            except Exception as error:
+                problems.append(
+                    f"{name}: {type(error).__name__}: {error}"
+                )
 
         if problems:
             raise ToolValidationError(
@@ -1390,9 +1418,9 @@ class BaseTool(BaseModel):
                 if isinstance(result, str):
                     formatted_result = f"Function '{function_name}' result:\n{result}"
                 elif isinstance(result, dict):
-                    formatted_result = f"Function '{function_name}' result:\n{json.dumps(result, indent=2, ensure_ascii=False, default=to_jsonable_python)}"
+                    formatted_result = f"Function '{function_name}' result:\n{_dump_result(result)}"
                 elif isinstance(result, (list, tuple)):
-                    formatted_result = f"Function '{function_name}' result:\n{json.dumps(list(result), indent=2, ensure_ascii=False, default=to_jsonable_python)}"
+                    formatted_result = f"Function '{function_name}' result:\n{_dump_result(list(result))}"
                 else:
                     formatted_result = f"Function '{function_name}' result:\n{str(result)}"
 
