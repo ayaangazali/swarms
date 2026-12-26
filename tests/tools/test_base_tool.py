@@ -8,15 +8,22 @@ from typing import (
     Any,
     Dict,
     ForwardRef,
+    FrozenSet,
+    Iterable,
     List,
+    Literal,
+    NewType,
     Optional,
-    Tuple,
+    Sequence,
+    Set,
+    Union,
 )
 from unittest.mock import patch
 
 import pytest
 from litellm import ModelResponse
 from pydantic import BaseModel
+from typing_extensions import TypedDict
 
 from swarms import Agent
 from swarms.tools import py_func_to_openai_func_str
@@ -419,8 +426,41 @@ class Parcel(BaseModel):
     ship: Optional[date] = None
 
 
+class Stamp(BaseModel, strict=True, defer_build=True):
+    day: date
+
+
+class Tag(TypedDict):
+    name: str
+
+
 PARCEL = {"sku": "A1", "qty": 2, "ship": "2026-12-26"}
 SHIPPED = Parcel(sku="A1", qty=2, ship=date(2026, 12, 26))
+UNCHANGED = [
+    (int, "5"),
+    (int, 5.0),
+    (int, 3.7),
+    (int, True),
+    (float, 2**60 + 1),
+    (str, 5),
+    (str, None),
+    (bool, "no"),
+    (List[float], [5]),
+    (List[str], "text"),
+    (Set[str], ["b", "a", "b"]),
+    (FrozenSet[str], ["a", "a"]),
+    (Dict[int, str], {"1": "a"}),
+    (Iterable[str], ["a"]),
+    (Sequence[str], "text"),
+    (NewType("Count", int), "many"),
+    (Literal["a"], "b"),
+    (Tag, {"name": "a", "extra": 1}),
+    (Union[date, str], "2026-12-26"),
+    (Parcel, None),
+    ("Unknown", PARCEL),
+    (SdkToolCall, PARCEL),
+    (None, PARCEL),
+]
 
 
 @pytest.mark.parametrize(
@@ -428,28 +468,18 @@ SHIPPED = Parcel(sku="A1", qty=2, ship=date(2026, 12, 26))
     [
         (Parcel, PARCEL, SHIPPED),
         (Optional[Parcel], PARCEL, SHIPPED),
-        (List[Parcel], [PARCEL], [SHIPPED]),
         (Annotated[Parcel, "The parcel"], PARCEL, SHIPPED),
+        (List[Parcel], [PARCEL], [SHIPPED]),
+        (Dict[str, Parcel], {"a": PARCEL}, {"a": SHIPPED}),
+        (Iterable[Parcel], [PARCEL], [SHIPPED]),
+        (
+            Stamp,
+            {"day": "2026-12-26"},
+            Stamp(day=date(2026, 12, 26)),
+        ),
         (date, "2026-12-26", date(2026, 12, 26)),
         (Size, "small", Size.SMALL),
-        (int, "5", 5),
-        (int, 5.0, 5),
-        (int, True, True),
-        (float, 5, 5),
-        (str, "5", "5"),
-        (str, 5, 5),
-        (int, 3.7, 3.7),
-        (Annotated[Optional[int], "Count"], "many", "many"),
-        (int | str, [1], [1]),
-        (List[str], [1], [1]),
-        (Optional[Dict[str, Any]], "text", "text"),
-        (Tuple[int, ...], "text", "text"),
-        (str, None, None),
-        (Parcel, None, None),
-        (str, "\ud800", "\ud800"),
-        ("Unknown", PARCEL, PARCEL),
-        (SdkToolCall, PARCEL, PARCEL),
-        (None, PARCEL, PARCEL),
+        *[(kind, value, value) for kind, value in UNCHANGED],
     ],
 )
 def test_arguments_reach_the_tool_as_the_declared_type(
@@ -472,7 +502,7 @@ def test_arguments_reach_the_tool_as_the_declared_type(
     ]
 
     assert result == expected
-    assert type(result) is type(expected)
+    assert repr(result) == repr(expected)
 
 
 def test_invalid_arguments_are_returned_to_the_model_once() -> None:
@@ -483,10 +513,10 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
         ran.append("pack")
         return "packed"
 
-    def ring() -> str:
-        """Ring the bell."""
+    def ring(day: date) -> dict:
+        """Ring the bell on a day."""
         ran.append("ring")
-        return "rang"
+        return {"day": day}
 
     calls = [
         {
@@ -500,7 +530,7 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
         for call_id, name, arguments in [
             ("bad", "pack", {"parcel": {"sku": "A1", "qty": "two"}}),
             ("null", "pack", {"parcel": None}),
-            ("ring", "ring", {}),
+            ("ring", "ring", {"day": "2026-12-26"}),
         ]
     ]
     replies = [
@@ -527,7 +557,7 @@ def test_invalid_arguments_are_returned_to_the_model_once() -> None:
         answers["bad"]
     )
     assert "parcel: Input should be an object" in answers["null"]
-    assert "rang" in answers["ring"]
+    assert '"day": "2026-12-26"' in answers["ring"]
 
 
 def run_all_tests():

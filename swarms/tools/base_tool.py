@@ -1,17 +1,10 @@
 import json
-from collections.abc import Iterator
-from types import NoneType, UnionType
+from collections.abc import Iterator, Mapping
 from typing import Any, Callable, Dict, List, Optional, Union
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from pydantic import (
-    BaseModel,
-    Field,
-    PydanticUserError,
-    TypeAdapter,
-    ValidationError,
-)
-from typing_extensions import Annotated, get_args, get_origin
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic_core import to_jsonable_python
 
 from swarms.tools.py_func_to_openai_func_str import (
     convert_multiple_functions_to_openai_function_schema,
@@ -70,29 +63,29 @@ class ToolTypeHintError(BaseToolError):
     pass
 
 
-def _is_plain_json_type(annotation: Any) -> bool:
-    """Check whether an annotation is made only of plain JSON types.
-
-    Those are str, int, float, bool, None and Any, and a list, dict, tuple,
-    set or union of them.
+def _needs_conversion(schema: Any) -> bool:
+    """Check whether a type holds something JSON cannot carry.
 
     Args:
-        annotation: The annotation, which may be Annotated.
+        schema: The Pydantic core schema of the type, or a part of it.
 
     Returns:
-        bool: True if every type in the annotation is a plain JSON type.
+        bool: True if it holds a model, dataclass, enum, date or time.
     """
-    origin = get_origin(annotation)
-    args = get_args(annotation)
-    containers = (list, dict, tuple, set)
+    if isinstance(schema, Mapping):
+        return schema.get("type") in (
+            "model",
+            "dataclass",
+            "enum",
+            "date",
+            "datetime",
+            "time",
+            "timedelta",
+        ) or any(map(_needs_conversion, schema.values()))
 
-    if origin is Annotated:
-        return _is_plain_json_type(args[0])
-    if origin in (Union, UnionType, *containers):
-        return all(map(_is_plain_json_type, args))
-
-    scalars = (str, int, float, bool, NoneType, Any, Ellipsis)
-    return annotation in (*scalars, *containers)
+    return isinstance(schema, (list, tuple)) and any(
+        map(_needs_conversion, schema)
+    )
 
 
 class BaseTool(BaseModel):
@@ -642,11 +635,9 @@ class BaseTool(BaseModel):
         - Parallel function execution with concurrent.futures or sequential execution
         - Multiple function calls in a single response
 
-        Arguments are converted to the types the function declares. A call
-        whose arguments do not fit is not run, and its result is an error
-        that names each field. A value that does not fit a parameter made
-        only of plain JSON types, such as str or a list of str, is passed on
-        unchanged.
+        An argument declared as a model, dataclass, enum, date or time, or as
+        a container of them, is converted. If it does not fit, the call is
+        not run and its result is an error that names each field.
 
         Args:
             api_response (Union[Dict[str, Any], str, List[Any]]): The API response containing function calls
@@ -1184,12 +1175,10 @@ class BaseTool(BaseModel):
     def _convert_arguments(
         self, func: Callable[..., Any], arguments: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Convert JSON arguments to the types a function declares.
+        """Convert the arguments whose declared type JSON cannot carry.
 
-        A value is passed on unchanged when its parameter has no annotation
-        or one Pydantic cannot handle, when it is None and the parameter has
-        a default, when it is an int equal to the converted number, or when
-        it does not fit a parameter made only of plain JSON types.
+        Every other value is passed on unchanged, and so is None for a
+        parameter that has a default.
 
         Args:
             func: The function about to be called.
@@ -1199,7 +1188,7 @@ class BaseTool(BaseModel):
             Dict[str, Any]: The arguments to call the function with.
 
         Raises:
-            ToolValidationError: If any other value does not fit.
+            ToolValidationError: If a value to convert does not fit.
         """
         try:
             parameters = get_typed_signature(func).parameters
@@ -1211,42 +1200,35 @@ class BaseTool(BaseModel):
 
         for name, value in arguments.items():
             parameter = parameters.get(name)
-            if (
-                parameter is None
-                or parameter.annotation is parameter.empty
-                or (
-                    value is None
-                    and parameter.default is not parameter.empty
-                )
+            if parameter is None or (
+                value is None
+                and parameter.default is not parameter.empty
             ):
                 continue
 
             try:
                 adapter = TypeAdapter(parameter.annotation)
-                value_json = json.dumps(
-                    value, ensure_ascii=False
-                ).encode()
+                if not _needs_conversion(adapter.core_schema):
+                    continue
             except Exception:
                 continue
 
             try:
-                result = adapter.validate_json(value_json)
-            except PydanticUserError:
-                continue
+                try:
+                    result = adapter.validate_python(value)
+                except ValidationError:
+                    result = adapter.validate_json(
+                        json.dumps(value, default=str)
+                    )
+                converted[name] = (
+                    list(result)
+                    if isinstance(result, Iterator)
+                    else result
+                )
             except ValidationError as error:
-                if _is_plain_json_type(parameter.annotation):
-                    continue
                 for detail in error.errors():
                     field = ".".join(map(str, (name, *detail["loc"])))
                     problems.append(f"{field}: {detail['msg']}")
-                continue
-
-            if not (
-                isinstance(value, int)
-                and type(result) in (int, float)
-                and result == value
-            ):
-                converted[name] = result
 
         if problems:
             raise ToolValidationError(
@@ -1408,9 +1390,9 @@ class BaseTool(BaseModel):
                 if isinstance(result, str):
                     formatted_result = f"Function '{function_name}' result:\n{result}"
                 elif isinstance(result, dict):
-                    formatted_result = f"Function '{function_name}' result:\n{json.dumps(result, indent=2, ensure_ascii=False)}"
+                    formatted_result = f"Function '{function_name}' result:\n{json.dumps(result, indent=2, ensure_ascii=False, default=to_jsonable_python)}"
                 elif isinstance(result, (list, tuple)):
-                    formatted_result = f"Function '{function_name}' result:\n{json.dumps(list(result), indent=2, ensure_ascii=False)}"
+                    formatted_result = f"Function '{function_name}' result:\n{json.dumps(list(result), indent=2, ensure_ascii=False, default=to_jsonable_python)}"
                 else:
                     formatted_result = f"Function '{function_name}' result:\n{str(result)}"
 
