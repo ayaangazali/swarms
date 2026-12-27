@@ -14,7 +14,6 @@ import pytest
 import yaml
 from dotenv import load_dotenv
 from litellm import ModelResponse
-from mcp.types import CallToolResult
 from pydantic import BaseModel
 
 import swarms.utils.litellm_wrapper as litellm_wrapper
@@ -2933,6 +2932,7 @@ def _serve_mcp(agent, replies):
     A ValueError is a tool that reports an error; any other exception is a
     call that fails.
     """
+    from mcp.types import CallToolResult
 
     class Session:
         async def call_tool(self, name, arguments):
