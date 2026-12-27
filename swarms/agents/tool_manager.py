@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import re
 import time
 import traceback
 from functools import partial
@@ -41,6 +42,12 @@ If there are any errors or issues, highlight them prominently.
 Tool Output:
 {output}
 """
+
+MCP_ROW_PREFIX = "MCP Tool Response: \n\n "
+
+RESULT_BOUNDARY = re.compile(
+    r"(\A\w+ [Rr]esult:\s|\n(?=Function '[^'\n]*' result:))"
+)
 
 
 def bind_tool_to_agent(tool: Any, agent_name: str) -> Any:
@@ -843,9 +850,42 @@ class ToolManager:
             max_tokens=agent.max_tool_result_tokens,
         )
 
+    def limit_tool_row(self, content: Any) -> Any:
+        """
+        Cut each result in a history row that may hold several.
+
+        Args:
+            content: The content of a Tool Executor row.
+
+        Returns:
+            Any: The content, unchanged when every result in it fits.
+        """
+        if not isinstance(content, str):
+            return content
+
+        if not content.startswith(MCP_ROW_PREFIX):
+            parts = RESULT_BOUNDARY.split(content)
+            return "".join(self.limit_tool_output(parts))
+
+        try:
+            results = json.loads(content[len(MCP_ROW_PREFIX) :])
+        except ValueError:
+            return content
+
+        texts = [format_data_structure(result) for result in results]
+        limited = self.limit_tool_output(texts)
+        if limited == texts:
+            return content
+
+        shown = [
+            result if cut == text else cut
+            for result, text, cut in zip(results, texts, limited)
+        ]
+        return MCP_ROW_PREFIX + json.dumps(shown, indent=2)
+
     def limited_history(self) -> str:
         """
-        Render the history with each tool output row cut to the agent's limit.
+        Render the history with each tool result cut to the agent's limit.
 
         Returns:
             str: The history as text. The stored rows are not changed.
@@ -856,7 +896,7 @@ class ToolManager:
             (
                 {
                     **row,
-                    "content": self.limit_tool_output(row["content"]),
+                    "content": self.limit_tool_row(row["content"]),
                 }
                 if row["role"] == "Tool Executor"
                 else row

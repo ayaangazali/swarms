@@ -3111,10 +3111,66 @@ class TestIntegerLoopRequest:
             assert log in output
         else:
             assert "Summarise the log." in str(requests[1])
+            assert '"result": "ok"' in requests[1][-1]["content"]
             assert json.dumps(log) in output
 
         with pytest.raises(ValueError, match="at least 100"):
             Agent(max_tool_result_tokens=99)
+
+    @pytest.mark.parametrize("use_arun", [False, True])
+    def test_mcp_summary_keeps_each_result_under_the_limit(
+        self, monkeypatch, use_arun
+    ):
+        call = {"function": {"name": "read", "arguments": "{}"}}
+        results = [{"result": word * 700} for word in (" a", "\n")]
+        prompts = []
+
+        def run_side_call(llm, task, **kwargs):
+            prompts.append(task)
+            return "summary"
+
+        async def arun_side_call(*args, **kwargs):
+            return run_side_call(*args, **kwargs)
+
+        async def aexecute(*args, **kwargs):
+            return results
+
+        agent = self._agent(
+            mcp_url="http://x/mcp",
+            llm=object(),
+            max_tool_result_tokens=1000,
+        )
+        self._capture(monkeypatch, agent, [[call, call]])
+        monkeypatch.setattr(
+            agent.llm_manager, "run_side_call", run_side_call
+        )
+        monkeypatch.setattr(
+            agent.llm_manager, "arun_side_call", arun_side_call
+        )
+        agent.mcp_manager.execute_tool_calls = (
+            lambda *args, **kwargs: results
+        )
+        agent.mcp_manager.aexecute_tool_calls = aexecute
+        memory = agent.short_memory
+        long_row = f"Function 'a' result:\n{'line ' * 5000}"
+        small_row = "\nFunction 'b' result:\nsmall"
+        memory.add("Tool Executor", long_row + small_row)
+
+        if use_arun:
+            asyncio.run(agent.arun("Read both."))
+        else:
+            agent.run("Read both.")
+
+        (prompt,) = prompts
+        rows = [
+            row["content"]
+            for row in memory.conversation_history
+            if row["role"] == "Tool Executor"
+        ]
+        assert rows[0] == long_row + small_row
+        assert rows[1] in prompt
+        assert prompt.count("output truncated") == 1
+        assert f"tokens){small_row}" in prompt
 
     def test_transforms_keep_the_flattened_prompt(self, monkeypatch):
         transforms = MessageTransforms(TransformConfig())
