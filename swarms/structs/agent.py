@@ -221,6 +221,7 @@ class Agent:
         rules (str): The rules
         planning_prompt (str): The planning prompt
         max_tokens (Optional[int]): The most tokens per response. Defaults to 16384. None looks up the model's own output limit.
+        max_tool_result_tokens (Optional[int]): The most tokens of a tool result in a tool message, or in a request that summarises tool output. At least 100. A longer result is cut to its start, with a note giving its full length; the history and the output of run keep all of it, except for the built-in read_file, run_bash, grep and glob, which cut their own result. Requests built from the whole history are not limited: transforms, plan_enabled, context compression and the closing summary of max_loops="auto". Defaults to None, which is a quarter of context_length.
         temperature (Optional[float]): Sampling temperature. Defaults to None, which sends none and leaves the provider's default.
         workspace_dir (str, optional): Ignored - workspace directory is always read from
             the 'workspace_dir' environment variable. Defaults to 'agent_workspace' if
@@ -429,7 +430,6 @@ class Agent:
         llm_api_key: Optional[str] = None,
         tool_call_summary: bool = False,
         tool_retry_attempts: int = 3,
-        max_tool_result_tokens (Optional[int]): The most tokens of a tool result in a tool message, or in a request that summarises tool output. At least 100. A longer result is cut to its start, with a note giving its full length; the history and the output of run keep all of it, except for the built-in read_file, run_bash, grep and glob, which cut their own result. Requests built from the whole history are not limited: transforms, plan_enabled, context compression and the closing summary of max_loops="auto". Defaults to None, which is a quarter of context_length.
         channel: Optional[CommsChannel] = None,
         dynamic_context_window: bool = True,
         show_tool_execution_output: bool = True,
