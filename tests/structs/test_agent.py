@@ -3103,11 +3103,18 @@ class TestIntegerLoopRequest:
             cut,
         )
         assert kept == small
+        assert len(requests) == 3
+        for request in requests:
+            assert str(request).count("line") <= limit / 2
+        assert str(requests[1]).count("output truncated") == 1
         if source == "tools":
-            assert len(requests) == 3
-            assert str(requests[1]).count("output truncated") == 1
-            assert len(str(requests[1])) < 4 * len(cut)
             assert log in output
+        else:
+            assert "Summarise the log." in str(requests[1])
+            assert json.dumps(log) in output
+
+        with pytest.raises(ValueError, match="at least 100"):
+            Agent(max_tool_result_tokens=99)
 
     def test_transforms_keep_the_flattened_prompt(self, monkeypatch):
         transforms = MessageTransforms(TransformConfig())

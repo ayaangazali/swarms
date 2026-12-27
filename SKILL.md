@@ -154,7 +154,7 @@ agent.run("What are Apple and Microsoft trading at?")
 
 **`max_loops` must exceed 1 for tool use** — loop 1 calls the tool, loop 2 uses the result.
 
-Related knobs: `tool_call_summary=True` (summarize tool output), `show_tool_execution_output=True` (print raw returns), `tool_retry_attempts` (retries on tool failure), `max_tool_result_tokens` (most tokens of one tool result sent to the model; default a quarter of `context_length`).
+Related knobs: `tool_call_summary=True` (summarize tool output), `show_tool_execution_output=True` (print raw returns), `tool_retry_attempts` (retries on tool failure), `max_tool_result_tokens` (most tokens of a tool result in a tool message or tool summary request; default a quarter of `context_length`).
 
 ### MCP servers
 

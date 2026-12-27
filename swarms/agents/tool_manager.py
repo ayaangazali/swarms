@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import time
 import traceback
@@ -842,6 +843,28 @@ class ToolManager:
             max_tokens=agent.max_tool_result_tokens,
         )
 
+    def limited_history(self) -> str:
+        """
+        Render the history with each tool output row cut to the agent's limit.
+
+        Returns:
+            str: The history as text. The stored rows are not changed.
+        """
+        memory = copy.copy(self.agent.short_memory)
+        memory._str_cache = None
+        memory.conversation_history = [
+            (
+                {
+                    **row,
+                    "content": self.limit_tool_output(row["content"]),
+                }
+                if row["role"] == "Tool Executor"
+                else row
+            )
+            for row in memory.conversation_history
+        ]
+        return memory.get_str()
+
     def answer_tool_calls(
         self,
         conversation: Conversation,
@@ -1112,7 +1135,7 @@ class ToolManager:
             try:
                 summary = agent.llm_manager.run_side_call(
                     self.temp_llm_instance_for_tool_summary(),
-                    agent.short_memory.get_str(),
+                    self.limited_history(),
                     current_loop=current_loop,
                 )
             except Exception as e:
@@ -1208,7 +1231,7 @@ class ToolManager:
             try:
                 summary = await agent.llm_manager.arun_side_call(
                     self.temp_llm_instance_for_tool_summary(),
-                    agent.short_memory.get_str(),
+                    self.limited_history(),
                     current_loop=current_loop,
                 )
             except Exception as e:

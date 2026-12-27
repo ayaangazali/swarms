@@ -33,6 +33,7 @@ import json
 import os
 
 import pytest
+from litellm import ModelResponse
 
 from swarms import Agent
 from swarms.agents.autonomous_loop import AutonomousAgentLoop
@@ -257,9 +258,11 @@ class TestToolOutputIsCapped:
             <= budget + 50
         )
 
-    def test_the_loop_cuts_each_result_once(
-        self, monkeypatch, tmp_path
+    @pytest.mark.parametrize("use_mcp", [False, True])
+    def test_every_request_before_the_closing_one_is_limited(
+        self, monkeypatch, tmp_path, use_mcp
     ):
+        """The closing request renders the whole history until #4646 merges."""
         log = "line\n" * 20_000
         (tmp_path / "big.txt").write_text(log)
 
@@ -267,38 +270,66 @@ class TestToolOutputIsCapped:
             """Read the log."""
             return log
 
-        agent = build_agent(
-            tools=[read_log], max_tool_result_tokens=500
-        )
         calls = [
             tool_call("read_log"),
             tool_call(
                 "read_file", file_path=str(tmp_path / "big.txt")
             ),
         ]
-        for call in calls:
-            call["id"] = call["function"]["name"]
-        script_llm(
-            agent,
-            monkeypatch,
-            [plan(("s1", [])), calls, "no further action"],
+        done = tool_call(
+            "subtask_done", task_id="s1", summary="ok", success=True
         )
-        agent.max_subtask_loops = 1
+        if use_mcp:
+            calls = [tool_call("mcp_log")]
+        for call in (*calls, done):
+            call["id"] = call["function"]["name"]
+        steps = [plan(("s1", [])), calls, [done]]
+        requests = []
 
-        agent.run("Summarise the log.")
+        def completion(**params):
+            requests.append(params["messages"])
+            reply = {"content": "done"}
+            if params.get("tools") and steps:
+                reply = {"content": None, "tool_calls": steps.pop(0)}
+            return ModelResponse(choices=[{"message": reply}])
 
-        results = {
-            message["tool_call_id"]: message["content"]
-            for message in agent.autonomous_loop._transcript.to_messages()
-            if message["role"] == "tool"
-        }
-        for call in calls:
-            result = results[call["id"]]
+        monkeypatch.setattr(
+            "swarms.utils.litellm_wrapper.completion", completion
+        )
+        agent = build_agent(
+            tools=[read_log],
+            mcp_url="http://x/mcp" if use_mcp else None,
+            max_tool_result_tokens=500,
+            llm=object(),
+        )
+        if use_mcp:
+            agent.mcp_manager.get_tools = lambda: calls
+            agent.mcp_manager.execute_tool_calls = (
+                lambda *args, **kwargs: [{"result": log}]
+            )
+
+        output = agent.run("Summarise the log.")
+
+        assert (json.dumps(log) if use_mcp else log) in output
+        *limited, _ = requests
+        assert len(limited) == (4 if use_mcp else 3)
+        for request in limited:
+            assert str(request).count("line\\") < 250 * len(calls)
+        if use_mcp:
+            assert str(limited[2]).count("output truncated") == 1
+            return
+
+        results = [
+            message["content"]
+            for message in limited[2]
+            if message.get("tool_call_id")
+            in ("read_log", "read_file")
+        ]
+        assert len(results) == 2
+        for result in results:
             assert count_tokens(result, "gpt-5.4") <= 500
             assert result.count("output truncated") == 1
-            total = int(result.rsplit(" ", 2)[1])
-            assert total >= 40_000
-        assert log in history(agent)
+            assert int(result.rsplit(" ", 2)[1]) >= 40_000
 
     def test_budget_follows_the_agent_context_window(self, tmp_path):
         big = tmp_path / "big.txt"
