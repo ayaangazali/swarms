@@ -16,6 +16,7 @@ from litellm import ModelResponse
 from pydantic import BaseModel
 
 import swarms.utils.litellm_wrapper as litellm_wrapper
+from swarms.utils.litellm_tokenizer import count_tokens
 from swarms.structs.file_channel import FileChannel
 from swarms import Agent
 from swarms.agents.tool_manager import ToolManager
@@ -32,8 +33,6 @@ from swarms.schemas.agent_errors import (
     AgentToolExecutionError,
 )
 from swarms.tools.base_tool import BaseTool
-from swarms.utils.litellm_tokenizer import count_tokens
-from swarms.utils.litellm_wrapper import LiteLLM
 
 load_dotenv()
 
@@ -3066,7 +3065,9 @@ class TestIntegerLoopRequest:
             async def aexecute(*args, **kwargs):
                 return results
 
-            llm = LiteLLM("gpt-5.4", tools_list_dictionary=calls)
+            llm = litellm_wrapper.LiteLLM(
+                "gpt-5.4", tools_list_dictionary=calls
+            )
             agent = Agent(llm=llm, **config)
             agent.mcp_url = "http://x/mcp"
             agent.mcp_manager.execute_tool_calls = (

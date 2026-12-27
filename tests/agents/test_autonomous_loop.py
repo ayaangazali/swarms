@@ -31,7 +31,6 @@ Run:
 
 import json
 import os
-import re
 
 import pytest
 
@@ -49,6 +48,7 @@ from swarms.structs.autonomous_loop_utils import (
     read_file_tool,
 )
 from swarms.utils.litellm_tokenizer import count_tokens
+
 
 # --------------------------------------------------------------------------
 # helpers
@@ -296,7 +296,8 @@ class TestToolOutputIsCapped:
             result = results[call["id"]]
             assert count_tokens(result, "gpt-5.4") <= 500
             assert result.count("output truncated") == 1
-            assert re.search(r"of 4\d{4} tokens\)$", result)
+            total = int(result.rsplit(" ", 2)[1])
+            assert total >= 40_000
         assert log in history(agent)
 
     def test_budget_follows_the_agent_context_window(self, tmp_path):

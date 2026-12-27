@@ -674,51 +674,6 @@ class ToolManager:
             agent.short_memory, turn_calls, turn_results
         )
 
-    def limit_tool_output(self, output: Any) -> Any:
-        """
-        Shorten each tool result that is too long to send to the model.
-
-        Args:
-            output: One result as text, or a list with one result per call.
-
-        Returns:
-            Any: The output, with a note at the end of each result that was cut.
-        """
-        if isinstance(output, list):
-            return [self.limit_tool_output(item) for item in output]
-        if not isinstance(output, str):
-            return output
-
-        agent = self.agent
-        return truncate_tool_output(
-            output,
-            context_window=agent.context_length,
-            model_name=agent.model_name,
-            max_tokens=agent.max_tool_result_tokens,
-        )
-
-    def answer_tool_calls(
-        self,
-        conversation: Conversation,
-        calls: List[Dict[str, Any]],
-        results: Dict[str, Any],
-    ) -> None:
-        """
-        Attach each call's result, cut to the agent's limit, to the turn that made it.
-
-        Args:
-            conversation: The conversation sent to the model.
-            calls: The tool calls from the assistant turn.
-            results: Results keyed by tool call id.
-        """
-        conversation.flush_tool_results(
-            calls,
-            {
-                call_id: self.limit_tool_output(str(result))
-                for call_id, result in results.items()
-            },
-        )
-
     def _run_tool_search_calls(
         self, response: list, turn_results: dict
     ) -> list:
@@ -864,6 +819,51 @@ class ToolManager:
             )
         return text
 
+    def limit_tool_output(self, output: Any) -> Any:
+        """
+        Shorten each tool result that is too long to send to the model.
+
+        Args:
+            output: One result as text, or a list with one result per call.
+
+        Returns:
+            Any: The output, with a note at the end of each result that was cut.
+        """
+        if isinstance(output, list):
+            return [self.limit_tool_output(item) for item in output]
+        if not isinstance(output, str):
+            return output
+
+        agent = self.agent
+        return truncate_tool_output(
+            output,
+            context_window=agent.context_length,
+            model_name=agent.model_name,
+            max_tokens=agent.max_tool_result_tokens,
+        )
+
+    def answer_tool_calls(
+        self,
+        conversation: Conversation,
+        calls: List[Dict[str, Any]],
+        results: Dict[str, Any],
+    ) -> None:
+        """
+        Attach each call's result, cut to the agent's limit, to the turn that made it.
+
+        Args:
+            conversation: The conversation sent to the model.
+            calls: The tool calls from the assistant turn.
+            results: Results keyed by tool call id.
+        """
+        conversation.flush_tool_results(
+            calls,
+            {
+                call_id: self.limit_tool_output(str(result))
+                for call_id, result in results.items()
+            },
+        )
+
     def execute_tools(self, response: Any, loop_count: int) -> None:
         """
         Execute the callable tool calls in a response and record their output.
@@ -888,11 +888,10 @@ class ToolManager:
 
         # A temporary LLM instead of mutating the cached one.
         if agent.tool_call_summary is True:
+            output = self.limit_tool_output(output)
             summary = agent.llm_manager.run_side_call(
                 self.temp_llm_instance_for_tool_summary(),
-                TOOL_SUMMARY_PROMPT.format(
-                    output=self.limit_tool_output(output)
-                ),
+                TOOL_SUMMARY_PROMPT.format(output=output),
                 current_loop=loop_count,
             )
             agent.short_memory.add(
@@ -928,11 +927,10 @@ class ToolManager:
             return
 
         if agent.tool_call_summary is True:
+            output = self.limit_tool_output(output)
             summary = await agent.llm_manager.arun_side_call(
                 self.temp_llm_instance_for_tool_summary(),
-                TOOL_SUMMARY_PROMPT.format(
-                    output=self.limit_tool_output(output)
-                ),
+                TOOL_SUMMARY_PROMPT.format(output=output),
                 current_loop=loop_count,
             )
             agent.short_memory.add(
