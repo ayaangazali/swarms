@@ -31,7 +31,7 @@ import re as _re
 import subprocess
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
@@ -49,30 +49,52 @@ TOOL_OUTPUT_CONTEXT_SHARE = 0.25
 # Used when the caller has no context window to share, e.g. a tool called outside an agent.
 DEFAULT_TOOL_OUTPUT_TOKENS = 4096
 
+TRUNCATION_NOTE_TOKENS = 50
+
 
 def truncate_tool_output(
     text: str,
-    context_window: int = None,
+    context_window: Optional[int] = None,
     model_name: str = DEFAULT_MODEL,
+    max_tokens: Optional[int] = None,
 ) -> str:
-    """Cap a tool result at a share of the context window, telling the model how much it is not seeing."""
+    """Cap a tool result, telling the model how much it is not seeing.
+
+    The note counts toward the cap, so a shortened result is never cut
+    twice. Text with no more bytes than the cap has tokens fits without
+    being tokenized, since a token is at least one byte.
+
+    Args:
+        text: The tool result.
+        context_window: The model's input window in tokens. The cap is a quarter of it.
+        model_name: The model whose tokenizer counts the text.
+        max_tokens: The cap in tokens, used instead of the share of the window.
+
+    Returns:
+        str: The text unchanged when it fits, else its start and a note with both lengths.
+    """
     if not text:
         return text
 
-    budget = (
-        int(context_window * TOOL_OUTPUT_CONTEXT_SHARE)
-        if context_window
-        else DEFAULT_TOOL_OUTPUT_TOKENS
-    )
+    if max_tokens is not None:
+        budget = max_tokens
+    elif context_window:
+        budget = int(context_window * TOOL_OUTPUT_CONTEXT_SHARE)
+    else:
+        budget = DEFAULT_TOOL_OUTPUT_TOKENS
+
+    if len(text.encode("utf-8", "surrogatepass")) <= budget:
+        return text
 
     total_tokens = count_tokens(text, model=model_name)
     if total_tokens <= budget:
         return text
 
     # count_tokens has no decode counterpart, so cut by the text's own token density, then shrink until it fits.
-    kept = text[: max(1, int(len(text) * budget / total_tokens))]
+    room = max(1, budget - TRUNCATION_NOTE_TOKENS)
+    kept = text[: max(1, int(len(text) * room / total_tokens))]
     kept_tokens = count_tokens(kept, model=model_name)
-    while kept_tokens > budget and len(kept) > 1:
+    while kept_tokens > room and len(kept) > 1:
         kept = kept[: int(len(kept) * 0.9)]
         kept_tokens = count_tokens(kept, model=model_name)
 
@@ -841,6 +863,7 @@ def read_file_tool(agent: Any, file_path: str, **kwargs) -> str:
             raw,
             context_window=agent.context_length,
             model_name=agent.model_name,
+            max_tokens=agent.max_tool_result_tokens,
         )
 
         # Add to memory
@@ -1150,6 +1173,7 @@ def run_bash_tool(
             result_msg.strip(),
             context_window=agent.context_length,
             model_name=agent.model_name,
+            max_tokens=agent.max_tool_result_tokens,
         )
     except subprocess.TimeoutExpired:
         error_msg = f"Error: Command timed out after {timeout_seconds} seconds"
@@ -1245,6 +1269,7 @@ def grep_tool(
             stdout,
             context_window=agent.context_length,
             model_name=agent.model_name,
+            max_tokens=agent.max_tool_result_tokens,
         )
 
         if result.returncode == 0:
@@ -1339,6 +1364,7 @@ def glob_tool(
             listing,
             context_window=agent.context_length,
             model_name=agent.model_name,
+            max_tokens=agent.max_tool_result_tokens,
         )
 
         agent.short_memory.add(

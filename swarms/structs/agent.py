@@ -202,6 +202,7 @@ class Agent:
         autosave (bool): Autosave the state
         context_length (Optional[int]): The model's input window in tokens. Defaults to 128000. None looks it up from the model.
         context_compression (Optional[bool]): Summarise the history once it reaches 90 percent of context_length. Defaults to None, which turns it on only when max_loops is "auto".
+        max_tool_result_tokens (Optional[int]): The most tokens of one tool result sent to the model. A longer result is cut to its start, with a note giving its full length; the history and the output of run keep all of it. Defaults to None, which is a quarter of context_length.
         transforms (Optional[Union[TransformConfig, dict, MessageTransforms]]): Message transformation configuration for handling context limits
         user_name (str): The user name
         long_term_memory (BaseVectorDatabase): The long term memory
@@ -452,6 +453,7 @@ class Agent:
         persistent_memory: bool = False,
         messages: Optional[List[Dict[str, Any]]] = None,
         description: Optional[str] = None,
+        max_tool_result_tokens: Optional[int] = None,
         *args,
         **kwargs,
     ):
@@ -582,6 +584,15 @@ class Agent:
         self.max_planning_attempts = max_planning_attempts
         self.max_subtask_iterations = max_subtask_iterations
         self.max_subtask_loops = max_subtask_loops
+        if (
+            max_tool_result_tokens is not None
+            and max_tool_result_tokens < 1
+        ):
+            raise ValueError(
+                "max_tool_result_tokens must be at least 1, or None, "
+                f"got {max_tool_result_tokens}"
+            )
+        self.max_tool_result_tokens = max_tool_result_tokens
         self.reasoning_enabled = reasoning_enabled
         self.handoffs = handoffs
         self.capabilities = capabilities
@@ -1227,8 +1238,8 @@ class Agent:
 
                 except AgentToolExecutionError as e:
                     # A tool failure is not a provider failure, re-running the model cannot fix it
-                    self.short_memory.flush_tool_results(
-                        turn_calls, turn_results
+                    self.tool_manager.answer_tool_calls(
+                        self.short_memory, turn_calls, turn_results
                     )
 
                     capture_error(
@@ -1813,8 +1824,8 @@ Subtask Breakdown:
 
                 except AgentToolExecutionError as e:
                     # A tool failure is not a provider failure, re-running the model cannot fix it
-                    self.short_memory.flush_tool_results(
-                        turn_calls, turn_results
+                    self.tool_manager.answer_tool_calls(
+                        self.short_memory, turn_calls, turn_results
                     )
 
                     capture_error(

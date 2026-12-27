@@ -155,7 +155,9 @@ class AutonomousAgentLoop:
         self, calls: List[Dict[str, Any]], results: Dict[str, Any]
     ) -> None:
         """Answer every tool call in the preceding assistant turn."""
-        self._transcript.flush_tool_results(calls, results)
+        self.agent.tool_manager.answer_tool_calls(
+            self._transcript, calls, results
+        )
 
     def _map_batch_results(
         self,
@@ -1074,7 +1076,7 @@ class AutonomousAgentLoop:
                                             If there are any errors or issues, highlight them prominently.
                                             
                                             Tool Output:
-                                            {tool_output}
+                                            {self.agent.tool_manager.limit_tool_output(tool_output)}
                                             """,
                                         )
                                         self.agent.short_memory.add(
@@ -1192,7 +1194,7 @@ class AutonomousAgentLoop:
                                             If there are any errors or issues, highlight them prominently.
                                             
                                             Tool Output:
-                                            {tool_output}
+                                            {self.agent.tool_manager.limit_tool_output(tool_output)}
                                             """,
                                         )
                                         self.agent.short_memory.add(

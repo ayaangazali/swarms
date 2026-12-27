@@ -31,6 +31,7 @@ Run:
 
 import json
 import os
+import re
 
 import pytest
 
@@ -48,7 +49,6 @@ from swarms.structs.autonomous_loop_utils import (
     read_file_tool,
 )
 from swarms.utils.litellm_tokenizer import count_tokens
-
 
 # --------------------------------------------------------------------------
 # helpers
@@ -256,6 +256,48 @@ class TestToolOutputIsCapped:
             count_tokens(output, model=agent.model_name)
             <= budget + 50
         )
+
+    def test_the_loop_cuts_each_result_once(
+        self, monkeypatch, tmp_path
+    ):
+        log = "line\n" * 20_000
+        (tmp_path / "big.txt").write_text(log)
+
+        def read_log() -> str:
+            """Read the log."""
+            return log
+
+        agent = build_agent(
+            tools=[read_log], max_tool_result_tokens=500
+        )
+        calls = [
+            tool_call("read_log"),
+            tool_call(
+                "read_file", file_path=str(tmp_path / "big.txt")
+            ),
+        ]
+        for call in calls:
+            call["id"] = call["function"]["name"]
+        script_llm(
+            agent,
+            monkeypatch,
+            [plan(("s1", [])), calls, "no further action"],
+        )
+        agent.max_subtask_loops = 1
+
+        agent.run("Summarise the log.")
+
+        results = {
+            message["tool_call_id"]: message["content"]
+            for message in agent.autonomous_loop._transcript.to_messages()
+            if message["role"] == "tool"
+        }
+        for call in calls:
+            result = results[call["id"]]
+            assert count_tokens(result, "gpt-5.4") <= 500
+            assert result.count("output truncated") == 1
+            assert re.search(r"of 4\d{4} tokens\)$", result)
+        assert log in history(agent)
 
     def test_budget_follows_the_agent_context_window(self, tmp_path):
         big = tmp_path / "big.txt"

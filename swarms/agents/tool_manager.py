@@ -14,7 +14,9 @@ from swarms.schemas.agent_errors import AgentToolExecutionError
 from swarms.structs.ma_utils import check_duplicate_agent_names
 from swarms.structs.autonomous_loop_utils import (
     get_autonomous_loop_tool_names,
+    truncate_tool_output,
 )
+from swarms.structs.conversation import Conversation
 from swarms.tools.base_tool import BaseTool
 from swarms.tools.dynamic_tool_loader import (
     DYNAMIC_TOOLS_NOTICE,
@@ -550,8 +552,8 @@ class ToolManager:
                 )
                 # Falling through with nothing left would log a misleading "no function calls found".
                 if not response:
-                    return agent.short_memory.flush_tool_results(
-                        turn_calls, turn_results
+                    return self.answer_tool_calls(
+                        agent.short_memory, turn_calls, turn_results
                     )
             self._run_handoff_calls(
                 response, turn_results, loop_count
@@ -589,8 +591,8 @@ class ToolManager:
                     turn_calls, results, turn_results
                 )
 
-        agent.short_memory.flush_tool_results(
-            turn_calls, turn_results
+        self.answer_tool_calls(
+            agent.short_memory, turn_calls, turn_results
         )
 
     async def ahandle_tool_calls(
@@ -622,8 +624,8 @@ class ToolManager:
                     response, turn_results
                 )
                 if not response:
-                    return agent.short_memory.flush_tool_results(
-                        turn_calls, turn_results
+                    return self.answer_tool_calls(
+                        agent.short_memory, turn_calls, turn_results
                     )
             # Handoffs run other agents' blocking run, so they leave the loop.
             if any(
@@ -668,8 +670,53 @@ class ToolManager:
                     turn_calls, results, turn_results
                 )
 
-        agent.short_memory.flush_tool_results(
-            turn_calls, turn_results
+        self.answer_tool_calls(
+            agent.short_memory, turn_calls, turn_results
+        )
+
+    def limit_tool_output(self, output: Any) -> Any:
+        """
+        Shorten each tool result that is too long to send to the model.
+
+        Args:
+            output: One result as text, or a list with one result per call.
+
+        Returns:
+            Any: The output, with a note at the end of each result that was cut.
+        """
+        if isinstance(output, list):
+            return [self.limit_tool_output(item) for item in output]
+        if not isinstance(output, str):
+            return output
+
+        agent = self.agent
+        return truncate_tool_output(
+            output,
+            context_window=agent.context_length,
+            model_name=agent.model_name,
+            max_tokens=agent.max_tool_result_tokens,
+        )
+
+    def answer_tool_calls(
+        self,
+        conversation: Conversation,
+        calls: List[Dict[str, Any]],
+        results: Dict[str, Any],
+    ) -> None:
+        """
+        Attach each call's result, cut to the agent's limit, to the turn that made it.
+
+        Args:
+            conversation: The conversation sent to the model.
+            calls: The tool calls from the assistant turn.
+            results: Results keyed by tool call id.
+        """
+        conversation.flush_tool_results(
+            calls,
+            {
+                call_id: self.limit_tool_output(str(result))
+                for call_id, result in results.items()
+            },
         )
 
     def _run_tool_search_calls(
@@ -843,7 +890,9 @@ class ToolManager:
         if agent.tool_call_summary is True:
             summary = agent.llm_manager.run_side_call(
                 self.temp_llm_instance_for_tool_summary(),
-                TOOL_SUMMARY_PROMPT.format(output=output),
+                TOOL_SUMMARY_PROMPT.format(
+                    output=self.limit_tool_output(output)
+                ),
                 current_loop=loop_count,
             )
             agent.short_memory.add(
@@ -881,7 +930,9 @@ class ToolManager:
         if agent.tool_call_summary is True:
             summary = await agent.llm_manager.arun_side_call(
                 self.temp_llm_instance_for_tool_summary(),
-                TOOL_SUMMARY_PROMPT.format(output=output),
+                TOOL_SUMMARY_PROMPT.format(
+                    output=self.limit_tool_output(output)
+                ),
                 current_loop=loop_count,
             )
             agent.short_memory.add(

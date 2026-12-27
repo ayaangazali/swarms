@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 from dotenv import load_dotenv
+from litellm import ModelResponse
 from pydantic import BaseModel
 
 import swarms.utils.litellm_wrapper as litellm_wrapper
@@ -31,6 +32,8 @@ from swarms.schemas.agent_errors import (
     AgentToolExecutionError,
 )
 from swarms.tools.base_tool import BaseTool
+from swarms.utils.litellm_tokenizer import count_tokens
+from swarms.utils.litellm_wrapper import LiteLLM
 
 load_dotenv()
 
@@ -3007,6 +3010,103 @@ class TestIntegerLoopRequest:
         assert messages[turn + 1]["role"] == "tool"
         assert messages[turn + 1]["tool_call_id"] == "w1"
         assert expected in messages[turn + 1]["content"]
+
+    @pytest.mark.parametrize("use_arun", [False, True])
+    @pytest.mark.parametrize(
+        "source, limit",
+        [("tools", None), ("tools", 200), ("mcp", None)],
+    )
+    def test_a_long_tool_result_is_cut_for_the_model_only(
+        self, monkeypatch, source, limit, use_arun
+    ):
+        log = "line\n" * 20_000
+
+        def read_log() -> str:
+            """Read the log."""
+            return log
+
+        def status() -> dict:
+            """Read the status."""
+            return {"état": ["ok", 1]}
+
+        calls = [
+            {
+                "id": name,
+                "type": "function",
+                "function": {"name": name, "arguments": "{}"},
+            }
+            for name in ("read_log", "status")
+        ]
+        replies = [{"content": None, "tool_calls": calls}]
+        requests = []
+
+        def completion(**params):
+            requests.append(params["messages"])
+            reply = replies.pop(0) if replies else {"content": "done"}
+            return ModelResponse(choices=[{"message": reply}])
+
+        async def acompletion(**params):
+            return completion(**params)
+
+        monkeypatch.setattr(litellm_wrapper, "completion", completion)
+        monkeypatch.setattr(
+            litellm_wrapper, "acompletion", acompletion
+        )
+        config = {
+            "agent_name": "LongResult",
+            "model_name": "gpt-5.4",
+            "max_loops": 2,
+            "context_length": 4000,
+            "max_tool_result_tokens": limit,
+            "print_on": False,
+        }
+        if source == "mcp":
+            results = [{"result": log}, {"result": "ok"}]
+
+            async def aexecute(*args, **kwargs):
+                return results
+
+            llm = LiteLLM("gpt-5.4", tools_list_dictionary=calls)
+            agent = Agent(llm=llm, **config)
+            agent.mcp_url = "http://x/mcp"
+            agent.mcp_manager.execute_tool_calls = (
+                lambda *args, **kwargs: results
+            )
+            agent.mcp_manager.aexecute_tool_calls = aexecute
+            small = "result: ok"
+        else:
+            agent = Agent(
+                tools=[read_log, status],
+                tool_call_summary=True,
+                **config,
+            )
+            small = (
+                "Function 'status' result:\n"
+                '{\n  "état": [\n    "ok",\n    1\n  ]\n}'
+            )
+
+        if use_arun:
+            output = asyncio.run(agent.arun("Summarise the log."))
+        else:
+            output = agent.run("Summarise the log.")
+
+        cut, kept = [
+            message["content"]
+            for message in requests[-1]
+            if message["role"] == "tool"
+        ]
+        limit = limit or 1000
+        assert limit / 2 < count_tokens(cut, "gpt-5.4") <= limit
+        assert re.search(
+            r"output truncated: showing the first \d+ of 4\d{4} tokens",
+            cut,
+        )
+        assert kept == small
+        if source == "tools":
+            assert len(requests) == 3
+            assert str(requests[1]).count("output truncated") == 1
+            assert len(str(requests[1])) < 4 * len(cut)
+            assert log in output
 
     def test_transforms_keep_the_flattened_prompt(self, monkeypatch):
         transforms = MessageTransforms(TransformConfig())
