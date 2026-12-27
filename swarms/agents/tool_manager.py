@@ -908,7 +908,7 @@ class ToolManager:
         Cut each result in a history row that may hold several.
 
         Args:
-            content: The content of a Tool Executor row.
+            content: The content of a row that records tool results.
 
         Returns:
             Any: The content, unchanged when every result in it fits.
