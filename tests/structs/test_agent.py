@@ -3262,6 +3262,7 @@ class TestIntegerLoopRequest:
         long_row = f"Function 'a' result:\n{'line ' * 5000}"
         small_row = "\nFunction 'b' result:\nsmall"
         memory.add("Tool Executor", long_row + small_row)
+        memory.add("Sub-Agent Execution", "done " * 5000)
 
         if use_arun:
             asyncio.run(agent.arun("Read both."))
@@ -3276,7 +3277,8 @@ class TestIntegerLoopRequest:
         ]
         assert rows[0] == long_row + small_row
         assert rows[1] in prompt
-        assert prompt.count("output truncated") == 1
+        assert prompt.count("output truncated") == 2
+        assert prompt.count("done ") <= 1000
         assert f"tokens){small_row}" in prompt
 
     def test_transforms_keep_the_flattened_prompt(self, monkeypatch):

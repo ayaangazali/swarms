@@ -45,6 +45,8 @@ Tool Output:
 
 MCP_ROW_PREFIX = "MCP Tool Response: \n\n "
 
+TOOL_RESULT_ROLES = ("Tool Executor", "Sub-Agent Execution")
+
 RESULT_BOUNDARY = re.compile(
     r"(\A\w+ [Rr]esult:\s|\n(?=Function '[^'\n]*' result:))"
 )
@@ -951,7 +953,7 @@ class ToolManager:
                     **row,
                     "content": self.limit_tool_row(row["content"]),
                 }
-                if row["role"] == "Tool Executor"
+                if row["role"] in TOOL_RESULT_ROLES
                 else row
             )
             for row in memory.conversation_history
