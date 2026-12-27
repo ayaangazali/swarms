@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ import pytest
 import yaml
 from dotenv import load_dotenv
 from litellm import ModelResponse
+from mcp.types import CallToolResult
 from pydantic import BaseModel
 
 import swarms.utils.litellm_wrapper as litellm_wrapper
@@ -2925,6 +2927,35 @@ class TestCommsChannel:
         ]
 
 
+def _serve_mcp(agent, replies):
+    """Answer the agent's MCP calls from replies, without a server.
+
+    A ValueError is a tool that reports an error; any other exception is a
+    call that fails.
+    """
+
+    class Session:
+        async def call_tool(self, name, arguments):
+            reply = replies[name]
+            failed = isinstance(reply, ValueError)
+            if isinstance(reply, Exception) and not failed:
+                raise reply
+            block = {"type": "text", "text": str(reply)}
+            return CallToolResult.model_validate(
+                {"content": [block], "isError": failed}
+            )
+
+    @asynccontextmanager
+    async def session(connection):
+        yield Session()
+
+    manager = agent.mcp_manager
+    manager._session = session
+    manager._tool_routes = dict.fromkeys(
+        replies, manager.connections[0]
+    )
+
+
 class TestIntegerLoopRequest:
     """The integer max_loops path sends typed messages, not a flattened string."""
 
@@ -3060,21 +3091,16 @@ class TestIntegerLoopRequest:
             "print_on": False,
         }
         if source == "mcp":
-            results = [{"result": log}, {"result": "ok"}]
-
-            async def aexecute(*args, **kwargs):
-                return results
-
             llm = litellm_wrapper.LiteLLM(
                 "gpt-5.4", tools_list_dictionary=calls
             )
             agent = Agent(llm=llm, **config)
             agent.mcp_url = "http://x/mcp"
-            agent.mcp_manager.execute_tool_calls = (
-                lambda *args, **kwargs: results
+            _serve_mcp(agent, {"read_log": log, "status": "ok"})
+            small = (
+                "tool: status\nserver: http://x/mcp\narguments:\n"
+                "  {} (empty dict)\nis_error: False\nresult: ok"
             )
-            agent.mcp_manager.aexecute_tool_calls = aexecute
-            small = "result: ok"
         else:
             agent = Agent(
                 tools=[read_log, status],
@@ -3096,6 +3122,7 @@ class TestIntegerLoopRequest:
             for message in requests[-1]
             if message["role"] == "tool"
         ]
+        cut = cut.split("is_error: False\nresult: ")[-1]
         limit = limit or 1000
         assert limit / 2 < count_tokens(cut, "gpt-5.4") <= limit
         assert re.search(
@@ -3117,12 +3144,19 @@ class TestIntegerLoopRequest:
         with pytest.raises(ValueError, match="at least 100"):
             Agent(max_tool_result_tokens=99)
 
-    @pytest.mark.parametrize("use_arun", [False, True])
-    def test_mcp_summary_keeps_each_result_under_the_limit(
-        self, monkeypatch, use_arun
-    ):
-        call = {"function": {"name": "read", "arguments": "{}"}}
-        results = [{"result": word * 700} for word in (" a", "\n")]
+    def _mcp_turn(self, monkeypatch, agent, replies, **arguments):
+        """Script one turn that calls each MCP tool in replies."""
+        _serve_mcp(agent, replies)
+        calls = [
+            {
+                "id": name,
+                "function": {
+                    "name": name,
+                    "arguments": json.dumps(arguments),
+                },
+            }
+            for name in replies
+        ]
         prompts = []
 
         def run_side_call(llm, task, **kwargs):
@@ -3132,25 +3166,75 @@ class TestIntegerLoopRequest:
         async def arun_side_call(*args, **kwargs):
             return run_side_call(*args, **kwargs)
 
-        async def aexecute(*args, **kwargs):
-            return results
-
-        agent = self._agent(
-            mcp_url="http://x/mcp",
-            llm=object(),
-            max_tool_result_tokens=1000,
-        )
-        self._capture(monkeypatch, agent, [[call, call]])
         monkeypatch.setattr(
             agent.llm_manager, "run_side_call", run_side_call
         )
         monkeypatch.setattr(
             agent.llm_manager, "arun_side_call", arun_side_call
         )
-        agent.mcp_manager.execute_tool_calls = (
-            lambda *args, **kwargs: results
+        sent = self._capture(monkeypatch, agent, [calls, "done"])
+        return sent, prompts
+
+    @pytest.mark.parametrize("use_arun", [False, True])
+    def test_a_cut_mcp_result_keeps_its_status_and_arguments(
+        self, monkeypatch, use_arun
+    ):
+        log = "\u65e5\u5fd7 " * 5000
+        agent = self._agent(
+            mcp_url="http://x/mcp",
+            llm=object(),
+            max_loops=2,
+            max_tool_result_tokens=500,
         )
-        agent.mcp_manager.aexecute_tool_calls = aexecute
+        replies = {
+            "write": ValueError("permission denied"),
+            "crash": RuntimeError("boom " * 3000),
+            "read": log,
+        }
+        content = "word " * 2000
+        sent, prompts = self._mcp_turn(
+            monkeypatch, agent, replies, content=content
+        )
+
+        if use_arun:
+            asyncio.run(agent.arun("Write it."))
+        else:
+            agent.run("Write it.")
+
+        write, crash, read = [
+            message["content"]
+            for message in sent[1][1]
+            if message["role"] == "tool"
+        ]
+        assert write.endswith(
+            "is_error: True\nresult: permission denied"
+        )
+        assert "is_error: True\nerror: " in crash
+        assert "is_error: False\nresult: \u65e5\u5fd7" in read
+        total = f"of {count_tokens(log, 'gpt-5.4')} tokens"
+        (prompt,) = prompts
+        assert '"result": "permission denied"' in prompt
+        for text in (read, prompt):
+            assert content in text
+            assert total in text
+        for text, count in ((write, 0), (crash, 1), (read, 1)):
+            assert text.count("output truncated") == count
+            assert count_tokens(text, "gpt-5.4") < 2000 + 550
+        assert (
+            count_tokens(prompt, "gpt-5.4") < 6 * 2000 + 2 * 500 + 500
+        )
+
+    @pytest.mark.parametrize("use_arun", [False, True])
+    def test_mcp_summary_keeps_each_result_under_the_limit(
+        self, monkeypatch, use_arun
+    ):
+        agent = self._agent(
+            mcp_url="http://x/mcp",
+            llm=object(),
+            max_tool_result_tokens=1000,
+        )
+        replies = {"a": " a" * 700, "b": "\n" * 700}
+        _, prompts = self._mcp_turn(monkeypatch, agent, replies)
         memory = agent.short_memory
         long_row = f"Function 'a' result:\n{'line ' * 5000}"
         small_row = "\nFunction 'b' result:\nsmall"

@@ -18,7 +18,6 @@ from swarms.structs.autonomous_loop_utils import (
     get_autonomous_loop_tool_names,
     truncate_tool_output,
 )
-from swarms.structs.conversation import Conversation
 from swarms.tools.base_tool import BaseTool
 from swarms.tools.dynamic_tool_loader import (
     DYNAMIC_TOOLS_NOTICE,
@@ -560,8 +559,9 @@ class ToolManager:
                 )
                 # Falling through with nothing left would log a misleading "no function calls found".
                 if not response:
-                    return self.answer_tool_calls(
-                        agent.short_memory, turn_calls, turn_results
+                    self.limit_tool_results(turn_results)
+                    return agent.short_memory.flush_tool_results(
+                        turn_calls, turn_results
                     )
             self._run_handoff_calls(
                 response, turn_results, loop_count
@@ -578,6 +578,7 @@ class ToolManager:
                     turn_results.setdefault(
                         call["id"], f"Error: {error}"
                     )
+                self.limit_tool_results(turn_results)
                 raise
             agent.short_memory.map_batch_results(
                 turn_calls,
@@ -585,6 +586,8 @@ class ToolManager:
                 turn_results,
                 formatter=format_data_structure,
             )
+
+        self.limit_tool_results(turn_results)
 
         if agent.mcp_enabled:
             if response is None:
@@ -596,11 +599,13 @@ class ToolManager:
                     response=response, current_loop=loop_count
                 )
                 self._map_mcp_results(
-                    turn_calls, results, turn_results
+                    turn_calls,
+                    self.limit_mcp_results(results),
+                    turn_results,
                 )
 
-        self.answer_tool_calls(
-            agent.short_memory, turn_calls, turn_results
+        agent.short_memory.flush_tool_results(
+            turn_calls, turn_results
         )
 
     async def ahandle_tool_calls(
@@ -632,8 +637,9 @@ class ToolManager:
                     response, turn_results
                 )
                 if not response:
-                    return self.answer_tool_calls(
-                        agent.short_memory, turn_calls, turn_results
+                    self.limit_tool_results(turn_results)
+                    return agent.short_memory.flush_tool_results(
+                        turn_calls, turn_results
                     )
             # Handoffs run other agents' blocking run, so they leave the loop.
             if any(
@@ -657,6 +663,7 @@ class ToolManager:
                     turn_results.setdefault(
                         call["id"], f"Error: {error}"
                     )
+                self.limit_tool_results(turn_results)
                 raise
             agent.short_memory.map_batch_results(
                 turn_calls,
@@ -664,6 +671,8 @@ class ToolManager:
                 turn_results,
                 formatter=format_data_structure,
             )
+
+        self.limit_tool_results(turn_results)
 
         if agent.mcp_enabled:
             if response is None:
@@ -675,11 +684,13 @@ class ToolManager:
                     response=response, current_loop=loop_count
                 )
                 self._map_mcp_results(
-                    turn_calls, results, turn_results
+                    turn_calls,
+                    self.limit_mcp_results(results),
+                    turn_results,
                 )
 
-        self.answer_tool_calls(
-            agent.short_memory, turn_calls, turn_results
+        agent.short_memory.flush_tool_results(
+            turn_calls, turn_results
         )
 
     def _run_tool_search_calls(
@@ -850,6 +861,38 @@ class ToolManager:
             max_tokens=agent.max_tool_result_tokens,
         )
 
+    def limit_tool_results(self, results: Dict[str, Any]) -> None:
+        """
+        Cut each recorded result to the agent's limit, in place.
+
+        Args:
+            results: Results keyed by tool call id.
+        """
+        for call_id, result in results.items():
+            results[call_id] = self.limit_tool_output(str(result))
+
+    def limit_mcp_results(self, results: Optional[list]) -> list:
+        """
+        Cut what each MCP call returned, keeping its status and arguments.
+
+        Args:
+            results: The MCP results, one per call.
+
+        Returns:
+            list: The results. One that fits is the same object.
+        """
+        limited = []
+        for result in results or []:
+            for key in ("result", "error"):
+                if not isinstance(result, dict) or key not in result:
+                    continue
+                text = format_data_structure(result[key])
+                cut = self.limit_tool_output(text)
+                if cut != text:
+                    result = {**result, key: cut}
+            limited.append(result)
+        return limited
+
     def limit_tool_row(self, content: Any) -> Any:
         """
         Cut each result in a history row that may hold several.
@@ -872,16 +915,12 @@ class ToolManager:
         except ValueError:
             return content
 
-        texts = [format_data_structure(result) for result in results]
-        limited = self.limit_tool_output(texts)
-        if limited == texts:
+        limited = self.limit_mcp_results(results)
+        if limited == results:
             return content
-
-        shown = [
-            result if cut == text else cut
-            for result, text, cut in zip(results, texts, limited)
-        ]
-        return MCP_ROW_PREFIX + json.dumps(shown, indent=2)
+        return MCP_ROW_PREFIX + json.dumps(
+            limited, indent=2, ensure_ascii=False
+        )
 
     def limited_history(self) -> str:
         """
@@ -904,28 +943,6 @@ class ToolManager:
             for row in memory.conversation_history
         ]
         return memory.get_str()
-
-    def answer_tool_calls(
-        self,
-        conversation: Conversation,
-        calls: List[Dict[str, Any]],
-        results: Dict[str, Any],
-    ) -> None:
-        """
-        Attach each call's result, cut to the agent's limit, to the turn that made it.
-
-        Args:
-            conversation: The conversation sent to the model.
-            calls: The tool calls from the assistant turn.
-            results: Results keyed by tool call id.
-        """
-        conversation.flush_tool_results(
-            calls,
-            {
-                call_id: self.limit_tool_output(str(result))
-                for call_id, result in results.items()
-            },
-        )
 
     def execute_tools(self, response: Any, loop_count: int) -> None:
         """

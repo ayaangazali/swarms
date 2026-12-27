@@ -304,8 +304,15 @@ class TestToolOutputIsCapped:
         )
         if use_mcp:
             agent.mcp_manager.get_tools = lambda: calls
+            result = {
+                "tool": "mcp_log",
+                "server": "http://x/mcp",
+                "arguments": {},
+                "is_error": False,
+                "result": log,
+            }
             agent.mcp_manager.execute_tool_calls = (
-                lambda *args, **kwargs: [{"result": log}]
+                lambda *args, **kwargs: [result]
             )
 
         output = agent.run("Summarise the log.")

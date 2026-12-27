@@ -145,7 +145,7 @@ print(result)
 | `interactive` | bool | `False` | REPL mode — prompt user for input each loop |
 | `context_length` | int | `128000` | Token budget; triggers compression at 90 %. `None` looks up the model's input window |
 | `context_compression` | bool \| None | `None` | Auto-summarise when near context limit (v12). `None` turns it on only for `max_loops="auto"` |
-| `max_tool_result_tokens` | int \| None | `None` | Most tokens of a tool result in a tool message or a tool summary request, at least 100. A longer result is cut to its start, with a note giving its full length; `run()` and the history keep all of it. Not applied to requests built from the whole history: `transforms`, `plan_enabled`, context compression, the closing summary of `max_loops="auto"`. `None` is a quarter of `context_length` |
+| `max_tool_result_tokens` | int \| None | `None` | Most tokens of a tool result in a tool message or a tool summary request, at least 100. A longer result is cut to its start, with a note giving its full length; `run()` and the history keep all of it, except for the built-in `read_file`, `run_bash`, `grep` and `glob`, which cut their own result. Not applied to requests built from the whole history: `transforms`, `plan_enabled`, context compression, the closing summary of `max_loops="auto"`. `None` is a quarter of `context_length` |
 | `persistent_memory` | bool | `False` | Read/write MEMORY.md across restarts (v12); opt in explicitly |
 | `temperature` | float or None | `None` | Sampling temperature; omitted from requests when unset |
 | `max_tokens` | int | `16384` | Max tokens per LLM call. `None` looks up the model's own output limit |
