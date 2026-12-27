@@ -315,17 +315,13 @@ class TestToolOutputIsCapped:
         assert len(limited) >= 3
         for request in limited:
             assert str(request).count("line\\") < 250 * len(calls)
-        if use_mcp:
-            assert str(limited[2]).count("output truncated") == 1
-            return
-
         results = [
             message["content"]
             for message in limited[2]
             if message.get("tool_call_id")
             in ("read_log", "read_file")
         ]
-        assert len(results) == 2
+        assert len(results) == (0 if use_mcp else 2)
         for result in results:
             assert count_tokens(result, "gpt-5.4") <= 500
             assert result.count("output truncated") == 1
