@@ -3224,6 +3224,29 @@ class TestIntegerLoopRequest:
             count_tokens(prompt, "gpt-5.4") < 6 * 2000 + 2 * 500 + 500
         )
 
+    def test_a_cut_mcp_row_leaves_its_other_results_alone(self):
+        agent = self._agent(max_tool_result_tokens=500)
+        deep = "word " * 5000
+        for _ in range(12):
+            deep = {"child": deep}
+        results = [
+            {
+                "is_error": False,
+                "result": "\u00e9tat \u65e5\u5fd7\nok",
+            },
+            {"is_error": False, "result": deep},
+        ]
+        agent.tool_manager._record_mcp_response(results)
+        row = agent.short_memory.conversation_history[-1]["content"]
+
+        cut = agent.tool_manager.limit_tool_row(row)
+
+        start = row.index('"child"')
+        assert cut[: start - 20] == row[: start - 20]
+        assert count_tokens(cut, "gpt-5.4") < 700
+        prefix, _, body = cut.partition("\n\n ")
+        assert json.loads(body)[0] == results[0]
+
     @pytest.mark.parametrize("use_arun", [False, True])
     def test_mcp_summary_keeps_each_result_under_the_limit(
         self, monkeypatch, use_arun

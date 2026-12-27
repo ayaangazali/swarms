@@ -2,10 +2,11 @@ import asyncio
 import copy
 import json
 import re
+import textwrap
 import time
 import traceback
 from functools import partial
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from loguru import logger
 from pydantic import BaseModel
@@ -871,12 +872,17 @@ class ToolManager:
         for call_id, result in results.items():
             results[call_id] = self.limit_tool_output(str(result))
 
-    def limit_mcp_results(self, results: Optional[list]) -> list:
+    def limit_mcp_results(
+        self,
+        results: Optional[list],
+        formatter: Callable[[Any], str] = format_data_structure,
+    ) -> list:
         """
         Cut what each MCP call returned, keeping its status and arguments.
 
         Args:
             results: The MCP results, one per call.
+            formatter: Turns what a call returned into the text that is sent.
 
         Returns:
             list: The results. One that fits is the same object.
@@ -886,7 +892,9 @@ class ToolManager:
             for key in ("result", "error"):
                 if not isinstance(result, dict) or key not in result:
                     continue
-                text = format_data_structure(result[key])
+                text = result[key]
+                if not isinstance(text, str):
+                    text = formatter(text)
                 cut = self.limit_tool_output(text)
                 if cut != text:
                     result = {**result, key: cut}
@@ -915,12 +923,18 @@ class ToolManager:
         except ValueError:
             return content
 
-        limited = self.limit_mcp_results(results)
+        limited = self.limit_mcp_results(
+            results, partial(json.dumps, indent=2)
+        )
         if limited == results:
             return content
-        return MCP_ROW_PREFIX + json.dumps(
-            limited, indent=2, ensure_ascii=False
-        )
+
+        shown = [
+            json.dumps(new, indent=2, ensure_ascii=new is old)
+            for new, old in zip(limited, results)
+        ]
+        rows = textwrap.indent(",\n".join(shown), "  ")
+        return f"{MCP_ROW_PREFIX}[\n{rows}\n]"
 
     def limited_history(self) -> str:
         """
@@ -1346,7 +1360,9 @@ class ToolManager:
                 )
             return False
 
-        text = f"MCP Tool Response: \n\n {json.dumps(tool_response, indent=2, default=str)}"
+        text = MCP_ROW_PREFIX + json.dumps(
+            tool_response, indent=2, default=str
+        )
         if agent.print_on is True:
             formatter.print_panel(
                 content=text,
