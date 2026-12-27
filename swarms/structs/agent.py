@@ -202,7 +202,6 @@ class Agent:
         autosave (bool): Autosave the state
         context_length (Optional[int]): The model's input window in tokens. Defaults to 128000. None looks it up from the model.
         context_compression (Optional[bool]): Summarise the history once it reaches 90 percent of context_length. Defaults to None, which turns it on only when max_loops is "auto".
-        max_tool_result_tokens (Optional[int]): The most tokens of a tool result in a tool message, or in a request that summarises tool output. At least 100. A longer result is cut to its start, with a note giving its full length; the history and the output of run keep all of it, except for the built-in read_file, run_bash, grep and glob, which cut their own result. Requests built from the whole history are not limited: transforms, plan_enabled, context compression and the closing summary of max_loops="auto". Defaults to None, which is a quarter of context_length.
         transforms (Optional[Union[TransformConfig, dict, MessageTransforms]]): Message transformation configuration for handling context limits
         user_name (str): The user name
         long_term_memory (BaseVectorDatabase): The long term memory
@@ -430,6 +429,7 @@ class Agent:
         llm_api_key: Optional[str] = None,
         tool_call_summary: bool = False,
         tool_retry_attempts: int = 3,
+        max_tool_result_tokens (Optional[int]): The most tokens of a tool result in a tool message, or in a request that summarises tool output. At least 100. A longer result is cut to its start, with a note giving its full length; the history and the output of run keep all of it, except for the built-in read_file, run_bash, grep and glob, which cut their own result. Requests built from the whole history are not limited: transforms, plan_enabled, context compression and the closing summary of max_loops="auto". Defaults to None, which is a quarter of context_length.
         channel: Optional[CommsChannel] = None,
         dynamic_context_window: bool = True,
         show_tool_execution_output: bool = True,
