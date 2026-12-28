@@ -3,8 +3,6 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Coroutine, List
 
-MAX_IDLE_LOOPS = 8
-
 _idle_loops: List[asyncio.AbstractEventLoop] = []
 
 
@@ -18,17 +16,27 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(before=_close_idle_loops)
 
 
-def _cancel_remaining_tasks(loop: asyncio.AbstractEventLoop) -> None:
-    """Cancel the tasks a run left on its loop and wait for them to end.
+async def _end_run(executor: ThreadPoolExecutor) -> None:
+    """Cancel the tasks a run left behind, then wait for its threads.
+
+    The loop keeps running meanwhile, because a thread may be waiting for a
+    callback on it.
 
     Args:
-        loop (asyncio.AbstractEventLoop): The loop, which must not be running.
+        executor (ThreadPoolExecutor): The pool the run used.
     """
-    tasks = asyncio.all_tasks(loop)
+    tasks = asyncio.all_tasks() - {asyncio.current_task()}
     for task in tasks:
         task.cancel()
     if tasks:
-        loop.run_until_complete(asyncio.wait(tasks))
+        await asyncio.wait(tasks)
+
+    helper = ThreadPoolExecutor(max_workers=1)
+    drained = asyncio.get_running_loop().run_in_executor(
+        helper, executor.shutdown
+    )
+    helper.shutdown(wait=False)
+    await drained
 
 
 def run_on_reused_loop(coroutine: Coroutine, max_workers: int) -> Any:
@@ -36,7 +44,8 @@ def run_on_reused_loop(coroutine: Coroutine, max_workers: int) -> Any:
 
     Provider clients keep their connections per event loop, so a run on a reused
     loop skips the TCP and TLS setup. The loop runs in the calling thread and
-    serves one run at a time, so runs in different threads never share one.
+    serves one run at a time, so runs in different threads never share one. An
+    interrupted run closes its loop.
 
     Args:
         coroutine (Coroutine): The coroutine to run.
@@ -56,17 +65,17 @@ def run_on_reused_loop(coroutine: Coroutine, max_workers: int) -> Any:
     executor = ThreadPoolExecutor(max_workers=max_workers)
     loop.set_default_executor(executor)
     task = loop.create_task(coroutine)
-    finished = False
+    reusable = False
     try:
         loop.run_until_complete(asyncio.wait([task]))
-        finished = True
+        loop.run_until_complete(_end_run(executor))
+        reusable = True
         return task.result()
     finally:
-        try:
-            _cancel_remaining_tasks(loop)
-        finally:
-            executor.shutdown()
-            if finished and len(_idle_loops) < MAX_IDLE_LOOPS:
-                _idle_loops.append(loop)
-            else:
+        if reusable:
+            _idle_loops.append(loop)
+        else:
+            try:
+                loop.run_until_complete(_end_run(executor))
+            finally:
                 loop.close()

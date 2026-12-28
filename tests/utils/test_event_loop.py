@@ -82,3 +82,43 @@ def test_a_run_ends_its_leftover_tasks_before_it_returns():
         run_on_reused_loop(run(), max_workers=1)
 
     assert ended == ["slow"]
+
+
+def test_a_failed_run_ends_while_a_thread_still_calls_its_loop():
+    """An agent's thread waits on the loop for each token of an async callback."""
+    failed = threading.Event()
+    answers = []
+
+    async def callback():
+        return "token sent"
+
+    def stream(loop):
+        failed.wait(timeout=10)
+        answers.append(
+            asyncio.run_coroutine_threadsafe(callback(), loop).result(
+                timeout=10
+            )
+        )
+
+    async def run():
+        asyncio.ensure_future(
+            asyncio.to_thread(stream, asyncio.get_running_loop())
+        )
+        await asyncio.sleep(0.05)
+        asyncio.get_running_loop().call_later(0.1, failed.set)
+        raise ValueError("failed")
+
+    with pytest.raises(ValueError, match="failed"):
+        run_on_reused_loop(run(), max_workers=1)
+
+    assert answers == ["token sent"]
+
+
+def test_an_interrupted_run_does_not_keep_its_loop():
+    async def run():
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run_on_reused_loop(run(), max_workers=1)
+
+    assert event_loop._idle_loops == []
