@@ -16,7 +16,7 @@ def no_idle_loops():
     event_loop._close_idle_loops()
 
 
-def test_concurrent_workflow_runs_share_a_loop_but_threads_do_not(
+def test_concurrent_workflow_reuses_loops_without_sharing_a_running_one(
     monkeypatch, tmp_path
 ):
     """Clients keep connections per loop, so a new loop per run reopens them (#4823)."""
@@ -58,9 +58,9 @@ def test_concurrent_workflow_runs_share_a_loop_but_threads_do_not(
 
     first_one, second_one = loops["one"]
     first_two, second_two = loops["two"]
-    assert first_one is second_one
-    assert first_two is second_two
+    assert {second_one, second_two} == {first_one, first_two}
     assert first_one is not first_two
+    assert second_one is not second_two
 
 
 def test_a_run_ends_its_leftover_tasks_before_it_returns():
