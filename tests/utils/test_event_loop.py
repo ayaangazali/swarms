@@ -122,3 +122,32 @@ def test_an_interrupted_run_does_not_keep_its_loop():
         run_on_reused_loop(run(), max_workers=1)
 
     assert event_loop._idle_loops == []
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_stream_left_open_by_an_error_is_closed(stored):
+    """An open stream keeps its provider connection in use."""
+    closed = []
+
+    async def stream():
+        try:
+            yield "a"
+            yield "b"
+        finally:
+            await asyncio.sleep(0)
+            closed.append("stream")
+
+    async def agent():
+        async for _ in stream():
+            raise ValueError("callback failed")
+
+    async def run():
+        await asyncio.gather(agent(), return_exceptions=stored)
+
+    if stored:
+        run_on_reused_loop(run(), max_workers=1)
+    else:
+        with pytest.raises(ValueError, match="callback failed"):
+            run_on_reused_loop(run(), max_workers=1)
+
+    assert closed == ["stream"]
