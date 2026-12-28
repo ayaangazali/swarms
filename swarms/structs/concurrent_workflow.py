@@ -1,6 +1,6 @@
 import asyncio
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import as_completed
 from typing import Any, Callable, List, Optional, Union
 
 from swarms.structs.agent import Agent, reset_agents
@@ -17,6 +17,7 @@ from swarms.telemetry.otel import (
     capture_init,
     trace_run,
 )
+from swarms.utils.event_loop import run_on_reused_loop
 from swarms.utils.formatter import formatter
 from swarms.utils.generate_id import generate_id
 from swarms.utils.history_output_formatter import (
@@ -499,13 +500,8 @@ class ConcurrentWorkflow:
         Returns:
             Union[Dict, List, str]: Formatted conversation history based on output_type.
         """
-        limit = self._resolve_max_workers()
-        # A blocking step inside an agent still gets its own thread, as on the thread path.
-        asyncio.get_running_loop().set_default_executor(
-            ThreadPoolExecutor(max_workers=limit)
-        )
         self.conversation.add(role="User", content=task)
-        semaphore = asyncio.Semaphore(limit)
+        semaphore = asyncio.Semaphore(self._resolve_max_workers())
 
         async def run_agent(agent: Agent) -> Any:
             async with semaphore:
@@ -705,8 +701,9 @@ class ConcurrentWorkflow:
                     task, img, imgs, streaming_callback
                 )
             elif self._runs_on_event_loop():
-                result = asyncio.run(
-                    self._arun(task, img, imgs, streaming_callback)
+                result = run_on_reused_loop(
+                    self._arun(task, img, imgs, streaming_callback),
+                    max_workers=self._resolve_max_workers(),
                 )
             else:
                 result = self._run(
