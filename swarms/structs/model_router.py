@@ -22,7 +22,7 @@ from swarms.utils.litellm_wrapper import (
 )
 
 model_recommendations = {
-    "gpt-6.3-astra": {
+    "openai/gpt-6.3-astra": {
         "description": "OpenAI's flagship model (1.05M context) for the hardest reasoning, complex coding, visual design, and multi-step research",
         "best_for": [
             "Complex reasoning",
@@ -31,7 +31,7 @@ model_recommendations = {
         ],
         "provider": "openai",
     },
-    "gpt-6.2-sol": {
+    "openai/gpt-6.2-sol": {
         "description": "OpenAI's recommended everyday workhorse model (1.05M context) for coding, analysis, and agent workflows",
         "best_for": [
             "Everyday coding and debugging",
@@ -40,7 +40,7 @@ model_recommendations = {
         ],
         "provider": "openai",
     },
-    "gpt-6.1-terra": {
+    "openai/gpt-6.1-terra": {
         "description": "OpenAI's fast, efficient model (1.05M context) built for visual reasoning and computer-use tasks",
         "best_for": [
             "Computer use and UI automation",
@@ -49,7 +49,7 @@ model_recommendations = {
         ],
         "provider": "openai",
     },
-    "gpt-6-luna": {
+    "openai/gpt-6-luna": {
         "description": "OpenAI's fastest, lowest-cost GPT-6 model (1.05M context) for everyday tasks and high-volume workloads",
         "best_for": [
             "Quick responses",
@@ -58,7 +58,7 @@ model_recommendations = {
         ],
         "provider": "openai",
     },
-    "claude-fable-5-2": {
+    "anthropic/claude-fable-5-2": {
         "description": "Anthropic's flagship model (1M context) for the hardest reasoning, long-horizon agentic coding, and large refactors",
         "best_for": [
             "Hardest reasoning tasks",
@@ -67,7 +67,7 @@ model_recommendations = {
         ],
         "provider": "anthropic",
     },
-    "claude-opus-5-6": {
+    "anthropic/claude-opus-5-6": {
         "description": "Anthropic's recommended default frontier model (1M context) for deep analysis, research, technical writing, and complex code",
         "best_for": [
             "Research",
@@ -77,7 +77,7 @@ model_recommendations = {
         ],
         "provider": "anthropic",
     },
-    "claude-sonnet-5-6": {
+    "anthropic/claude-sonnet-5-6": {
         "description": "Balanced Claude model (1M context) with strong everyday coding and agent tool-use skills at half the price of Opus",
         "best_for": [
             "Everyday coding",
@@ -86,7 +86,7 @@ model_recommendations = {
         ],
         "provider": "anthropic",
     },
-    "claude-haiku-5-5": {
+    "anthropic/claude-haiku-5-5": {
         "description": "Fastest and cheapest Claude model (1M context) for simple, high-volume tasks",
         "best_for": [
             "Classification",
@@ -95,7 +95,7 @@ model_recommendations = {
         ],
         "provider": "anthropic",
     },
-    "gemini-4-carbon": {
+    "gemini/gemini-4-carbon": {
         "description": "Google's flagship Gemini 4 reasoning model for the heaviest reasoning, research, and long asynchronous tasks",
         "best_for": [
             "Deep reasoning",
@@ -104,7 +104,7 @@ model_recommendations = {
         ],
         "provider": "gemini",
     },
-    "gemini-4-neon": {
+    "gemini/gemini-4-neon": {
         "description": "Google's balanced Gemini 4 model for interactive software engineering, dense knowledge work, and multimodal analysis",
         "best_for": [
             "Interactive software engineering",
@@ -113,7 +113,7 @@ model_recommendations = {
         ],
         "provider": "gemini",
     },
-    "gemini-helium": {
+    "gemini/gemini-helium": {
         "description": "Google's fast everyday Gemini model (1M context) for multimodal work, parallel subagents, and computer use at low cost",
         "best_for": [
             "Multimodal tasks",
@@ -122,7 +122,7 @@ model_recommendations = {
         ],
         "provider": "gemini",
     },
-    "gemini-3.5-flash-lite": {
+    "gemini/gemini-3.5-flash-lite": {
         "description": "Google's fastest and cheapest general model for high-volume, latency-sensitive workloads",
         "best_for": [
             "High-volume classification",
@@ -131,7 +131,7 @@ model_recommendations = {
         ],
         "provider": "gemini",
     },
-    "grok-4.7": {
+    "xai/grok-4.7": {
         "description": "xAI's flagship multimodal reasoning model (500K context) for complex analysis, coding, and research",
         "best_for": [
             "Complex analysis and reasoning",
@@ -140,7 +140,7 @@ model_recommendations = {
         ],
         "provider": "xai",
     },
-    "deepseek-v4-pro": {
+    "deepseek/deepseek-v4-pro": {
         "description": "DeepSeek's flagship reasoning model (1M context) for complex problem solving, mathematics, and deep analysis at low cost",
         "best_for": [
             "Complex problem solving",
@@ -149,7 +149,7 @@ model_recommendations = {
         ],
         "provider": "deepseek",
     },
-    "deepseek-flash": {
+    "deepseek/deepseek-flash": {
         "description": "DeepSeek's fast multimodal V4.1 Flash model (1M context) with parallel tool calling for coding agents and computer use at ultra-low cost",
         "best_for": [
             "Coding agents and terminal tasks",
@@ -158,7 +158,7 @@ model_recommendations = {
         ],
         "provider": "deepseek",
     },
-    "openai/gpt-oss-120b": {
+    "groq/openai/gpt-oss-120b": {
         "description": "OpenAI's open-weight model served by Groq for ultra-fast, low-cost inference",
         "best_for": [
             "Low-latency responses",
@@ -167,7 +167,7 @@ model_recommendations = {
         ],
         "provider": "groq",
     },
-    "minimax/minimax-m4": {
+    "openrouter/minimax/minimax-m4": {
         "description": "MiniMax's flagship multimodal reasoning model (1M context) served through OpenRouter, built for complex software engineering and long-horizon agentic tasks",
         "best_for": [
             "Long-horizon agentic tasks",
@@ -176,7 +176,7 @@ model_recommendations = {
         ],
         "provider": "openrouter",
     },
-    "z-ai/glm-5.4": {
+    "openrouter/z-ai/glm-5.4": {
         "description": "Z.ai's flagship native-vision GLM model (1M context) served through OpenRouter, built for software engineering, multimodal reasoning, and agent tasks",
         "best_for": [
             "Complex software engineering",
@@ -185,7 +185,7 @@ model_recommendations = {
         ],
         "provider": "openrouter",
     },
-    "moonshotai/kimi-k3.2-flash": {
+    "openrouter/moonshotai/kimi-k3.2-flash": {
         "description": "Moonshot AI's fast multimodal reasoning model (1M context) served through OpenRouter, built for high-volume coding, research, and agentic workflows",
         "best_for": [
             "High-volume coding assistance",
@@ -194,7 +194,7 @@ model_recommendations = {
         ],
         "provider": "openrouter",
     },
-    "qwen/qwen4-max": {
+    "openrouter/qwen/qwen4-max": {
         "description": "Alibaba's flagship multimodal Qwen 4 model (1M context) served through OpenRouter, strong at reasoning, coding, and multilingual tasks",
         "best_for": [
             "Multilingual reasoning and writing",

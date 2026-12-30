@@ -153,12 +153,12 @@ def test_usage_tracks_routing_calls(monkeypatch):
     assert router.usage == expected
 
 
-def test_every_recommended_provider_is_a_litellm_prefix():
+def test_every_recommended_model_name_reaches_its_provider():
     assert "mistral" not in providers
     for model, entry in model_recommendations.items():
         provider = entry["provider"]
         assert provider in providers, model
-        resolved = llm_backend.get_llm_provider(f"{provider}/{model}")
+        resolved = llm_backend.get_llm_provider(model)
         assert resolved[1] == provider, model
 
 
