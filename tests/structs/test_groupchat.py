@@ -14,6 +14,7 @@ repr — the string form an agent with the default ``output_type`` hands
 back, which is exactly the case that previously went silent.
 """
 
+import contextlib
 import json
 import threading
 from unittest.mock import MagicMock
@@ -80,9 +81,17 @@ class BareAgent(ScriptedAgent):
         super().__init__(name, bids)
         self.tools_list_dictionary = []
         self.llm = None
+        self.offered = []
 
     def llm_handling(self):
         return self.llm
+
+    def run(self, task=None, *args, **kwargs):
+        self.offered = [
+            tool["function"]["name"]
+            for tool in self.tools_list_dictionary
+        ]
+        return super().run(task, *args, **kwargs)
 
 
 def make_chat(agents, **kwargs):
@@ -200,14 +209,10 @@ class TestConstructorValidation:
 
     def test_auto_equip_injects_the_respond_tool(self):
         bare_a, bare_b = BareAgent("A"), BareAgent("B")
-        make_chat([bare_a, bare_b])
+        make_chat([bare_a, bare_b]).run("topic")
 
         for agent in (bare_a, bare_b):
-            names = [
-                tool["function"]["name"]
-                for tool in agent.tools_list_dictionary
-            ]
-            assert "respond" in names
+            assert "respond" in agent.offered
 
     def test_auto_equip_false_leaves_agents_alone(self):
         bare_a, bare_b = BareAgent("A"), BareAgent("B")
@@ -215,6 +220,45 @@ class TestConstructorValidation:
 
         assert bare_a.tools_list_dictionary == []
         assert bare_b.tools_list_dictionary == []
+
+    @pytest.mark.parametrize("fails", [False, True])
+    def test_agents_leave_with_the_tools_they_came_in_with(
+        self, monkeypatch, fails
+    ):
+        own = {"type": "function", "function": {"name": "look_up"}}
+        agents = [
+            Agent(
+                agent_name=name,
+                tools_list_dictionary=tools,
+                max_loops=1,
+                print_on=False,
+            )
+            for name, tools in (
+                ("A", None),
+                ("B", [own]),
+                ("C", [RESPOND_TOOL]),
+            )
+        ]
+        before = [(a.tools_list_dictionary, a.llm) for a in agents]
+        offered = []
+
+        def bid(self, agent, *args):
+            offered.append(len(agent.llm.tools_list_dictionary))
+            if fails:
+                raise RuntimeError
+            return 0.0, ""
+
+        monkeypatch.setattr(GroupChat, "_decide_sync", bid)
+        chat = GroupChat(agents=agents)
+        assert [a.llm for a in agents] == [llm for _, llm in before]
+
+        with contextlib.suppress(RuntimeError):
+            chat.run("topic")
+
+        assert fails or sorted(offered) == [2, 2, 3]
+        assert [
+            (a.tools_list_dictionary, a.llm) for a in agents
+        ] == before
 
     def test_agents_already_equipped_are_not_double_equipped(self):
         agent_a = ScriptedAgent("A")
@@ -436,12 +480,12 @@ class TestScheduling:
             (False, ["respond"]),
         ]:
             bare = BareAgent("A")
-            make_chat([bare, BareAgent("B")], agent_calls=agent_calls)
+            chat = make_chat(
+                [bare, BareAgent("B")], agent_calls=agent_calls
+            )
+            chat.run("topic")
 
-            assert [
-                tool["function"]["name"]
-                for tool in bare.tools_list_dictionary
-            ] == expected
+            assert bare.offered == expected
 
     def test_a_called_agent_answers_next_without_bidding(self):
         caller = ScriptedAgent("A", [(0.9, "What is X?", "B")])

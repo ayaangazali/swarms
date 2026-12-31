@@ -8,7 +8,8 @@ bid above threshold is posted. The chat stops at a lull or max_loops messages.
 import asyncio
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, List, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator, List, Optional, Tuple
 
 from swarms.prompts.groupchat_prompt import GROUPCHAT_DECIDE_PROMPT
 from swarms.structs.agent import Agent
@@ -153,7 +154,8 @@ class GroupChat(SerializableMixin):
         recency_window: How many recent speakers get the penalty.
         output_type: Format passed to history_output_formatter.
         verbose: Whether to log and print each posted message.
-        auto_equip: Inject RESPOND_TOOL into agents that lack it.
+        auto_equip: Lend the chat tools to agents that lack them for the
+            length of a run.
         channel: Optional shared communications channel.
         score_only_bids: Bid a score only; the winner writes the reply.
         agent_calls: Let a speaker call one agent by name to answer next.
@@ -206,9 +208,6 @@ class GroupChat(SerializableMixin):
             time_enabled=False, channel=channel
         )
 
-        if self.auto_equip:
-            self._ensure_respond_tool()
-
         # Capture the full __init__ configuration if telemetry is enabled.
         capture_init(self)
 
@@ -237,6 +236,40 @@ class GroupChat(SerializableMixin):
                 "info",
                 f"Injected chat tools into {agent.agent_name}",
             )
+
+    @contextmanager
+    def _chat_tools(self) -> Iterator[None]:
+        """Lend agents the chat tools they lack, then take them back."""
+        if not self.auto_equip:
+            yield
+            return
+
+        before = [
+            (
+                agent,
+                agent.tools_list_dictionary,
+                getattr(agent, "llm", None),
+            )
+            for agent in self.agents
+        ]
+        try:
+            self._ensure_respond_tool()
+            yield
+        finally:
+            for agent, tools, llm in before:
+                if agent.tools_list_dictionary is tools:
+                    continue
+                own = tools or []
+                kept = [
+                    tool
+                    for tool in agent.tools_list_dictionary
+                    if tool in own
+                    or tool not in (RESPOND_TOOL, CALL_AGENT_TOOL)
+                ]
+                agent.tools_list_dictionary = kept or tools
+                agent.llm = (
+                    llm if kept == own else agent.llm_handling()
+                )
 
     def _callee(self, speaker: Agent, reply: str) -> Optional[Agent]:
         """Return the peer a reply opens by calling with @name, if any."""
@@ -530,11 +563,12 @@ class GroupChat(SerializableMixin):
         Returns:
             Formatted conversation output.
         """
-        return asyncio.run(
-            self._run_async(
-                task, streaming_callback=streaming_callback
+        with self._chat_tools():
+            return asyncio.run(
+                self._run_async(
+                    task, streaming_callback=streaming_callback
+                )
             )
-        )
 
     def run_batch(self, tasks: List[str]) -> List[Any]:
         """Run the groupchat in batch mode.
