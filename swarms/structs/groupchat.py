@@ -6,10 +6,19 @@ bid above threshold is posted. The chat stops at a lull or max_loops messages.
 """
 
 import asyncio
+import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, List, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+)
 
 from swarms.prompts.groupchat_prompt import GROUPCHAT_DECIDE_PROMPT
 from swarms.structs.agent import Agent
@@ -114,6 +123,10 @@ CALL_NOTE = (
     " check your work or supply a fact: put their name in agent_name and"
     " your whole message in message. They answer next, without bidding."
 )
+
+
+_loans: Dict[int, Dict[str, Any]] = {}
+_loans_lock = threading.Lock()
 
 
 def _extract_args(tool_output: Any) -> Tuple[float, str]:
@@ -239,37 +252,59 @@ class GroupChat(SerializableMixin):
 
     @contextmanager
     def _chat_tools(self) -> Iterator[None]:
-        """Lend agents the chat tools they lack, then take them back."""
+        """Lend agents the chat tools they lack, then take them back.
+
+        Chats running at the same time can share agents, so an agent's own
+        tools and client are kept until the last of those chats ends.
+        """
         if not self.auto_equip:
             yield
             return
 
-        before = [
-            (
-                agent,
-                agent.tools_list_dictionary,
-                getattr(agent, "llm", None),
-            )
-            for agent in self.agents
-        ]
+        agents = list(self.agents)
+        with _loans_lock:
+            for agent in agents:
+                loan = _loans.setdefault(
+                    id(agent),
+                    {
+                        "chats": 0,
+                        "tools": agent.tools_list_dictionary,
+                        "llm": getattr(agent, "llm", None),
+                    },
+                )
+                loan["chats"] += 1
         try:
-            self._ensure_respond_tool()
+            with _loans_lock:
+                self._ensure_respond_tool()
             yield
         finally:
-            for agent, tools, llm in before:
-                if agent.tools_list_dictionary is tools:
-                    continue
-                own = tools or []
-                kept = [
-                    tool
-                    for tool in agent.tools_list_dictionary
-                    if tool in own
-                    or tool not in (RESPOND_TOOL, CALL_AGENT_TOOL)
-                ]
-                agent.tools_list_dictionary = kept or tools
-                agent.llm = (
-                    llm if kept == own else agent.llm_handling()
-                )
+            with _loans_lock:
+                for agent in agents:
+                    self._return_chat_tools(agent)
+
+    @staticmethod
+    def _return_chat_tools(agent: Agent) -> None:
+        """Take the lent tools off an agent once no chat needs them."""
+        loan = _loans[id(agent)]
+        loan["chats"] -= 1
+        if loan["chats"]:
+            return
+
+        del _loans[id(agent)]
+        tools = loan["tools"]
+        if agent.tools_list_dictionary is tools:
+            return
+        own = tools or []
+        kept = [
+            tool
+            for tool in agent.tools_list_dictionary
+            if tool in own
+            or tool not in (RESPOND_TOOL, CALL_AGENT_TOOL)
+        ]
+        agent.tools_list_dictionary = kept or tools
+        agent.llm = (
+            loan["llm"] if kept == own else agent.llm_handling()
+        )
 
     def _callee(self, speaker: Agent, reply: str) -> Optional[Agent]:
         """Return the peer a reply opens by calling with @name, if any."""

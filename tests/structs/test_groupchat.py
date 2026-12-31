@@ -216,10 +216,10 @@ class TestConstructorValidation:
 
     def test_auto_equip_false_leaves_agents_alone(self):
         bare_a, bare_b = BareAgent("A"), BareAgent("B")
-        make_chat([bare_a, bare_b], auto_equip=False)
+        make_chat([bare_a, bare_b], auto_equip=False).run("topic")
 
-        assert bare_a.tools_list_dictionary == []
-        assert bare_b.tools_list_dictionary == []
+        assert (bare_a.calls, bare_a.offered) == (1, [])
+        assert (bare_b.calls, bare_b.offered) == (1, [])
 
     @pytest.mark.parametrize("fails", [False, True])
     def test_agents_leave_with_the_tools_they_came_in_with(
@@ -260,14 +260,43 @@ class TestConstructorValidation:
             (a.tools_list_dictionary, a.llm) for a in agents
         ] == before
 
-    def test_agents_already_equipped_are_not_double_equipped(self):
-        agent_a = ScriptedAgent("A")
-        make_chat([agent_a, ScriptedAgent("B")])
+    def test_chats_that_overlap_can_share_agents(self):
+        own = {"type": "function", "function": {"name": "look_up"}}
+        agents = [
+            Agent(agent_name=name, max_loops=1, print_on=False)
+            for name in ("A", "B")
+        ]
+        before = [(a.tools_list_dictionary, a.llm) for a in agents]
+        first = GroupChat(agents=agents)._chat_tools()
+        second = GroupChat(agents=agents)._chat_tools()
 
-        assert agent_a.tools_list_dictionary == [
+        first.__enter__()
+        second.__enter__()
+        first.__exit__(None, None, None)
+        for agent in agents:
+            assert agent.llm.tools_list_dictionary == [
+                RESPOND_TOOL,
+                CALL_AGENT_TOOL,
+            ]
+        agents[0].tools_list_dictionary.append(own)
+        second.__exit__(None, None, None)
+
+        assert agents[0].tools_list_dictionary == [own]
+        assert agents[0].llm.tools_list_dictionary == [own]
+        assert (
+            agents[1].tools_list_dictionary,
+            agents[1].llm,
+        ) == before[1]
+
+    def test_agents_already_equipped_are_not_double_equipped(self):
+        agent_a = BareAgent("A")
+        agent_a.tools_list_dictionary = [
             RESPOND_TOOL,
             CALL_AGENT_TOOL,
         ]
+        make_chat([agent_a, ScriptedAgent("B")]).run("topic")
+
+        assert agent_a.offered == ["respond", "call_agent"]
 
 
 # --------------------------------------------------------------------------
