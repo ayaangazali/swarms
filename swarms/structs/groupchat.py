@@ -293,12 +293,13 @@ class GroupChat(SerializableMixin):
 
         del _loans[id(agent)]
         tools = loan["tools"]
-        if agent.tools_list_dictionary is tools:
+        current = agent.tools_list_dictionary or []
+        if current is tools:
             return
         own = tools or []
         kept = [
             tool
-            for tool in agent.tools_list_dictionary
+            for tool in current
             if tool in own
             or tool not in (RESPOND_TOOL, CALL_AGENT_TOOL)
         ]

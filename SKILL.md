@@ -444,7 +444,7 @@ chat = GroupChat(
 chat.run("Should we adopt AI for medical diagnosis?")
 ```
 
-`auto_equip=True` (default) injects the required `RESPOND_TOOL` into every agent — **you do not need to pass it yourself**. Set `auto_equip=False` only if you attach `RESPOND_TOOL` manually via `tools_list_dictionary`.
+`auto_equip=True` (default) lends the required `RESPOND_TOOL` to every agent that lacks it while `run` is active, then restores the agent's own tools — **you do not need to pass it yourself**. Set `auto_equip=False` only if you attach `RESPOND_TOOL` manually via `tools_list_dictionary`.
 
 ## MajorityVoting
 

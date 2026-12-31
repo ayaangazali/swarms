@@ -307,6 +307,19 @@ class TestConstructorValidation:
         assert other.llm is not llms[1]
         assert other.llm.model_name == "gpt-5.4-mini"
 
+    def test_tools_cleared_mid_chat_do_not_stop_the_restore(self):
+        cleared, other = [
+            Agent(agent_name=name, max_loops=1, print_on=False)
+            for name in ("A", "B")
+        ]
+        llms = [cleared.llm, other.llm]
+        with GroupChat(agents=[cleared, other])._chat_tools():
+            cleared.tools_list_dictionary = None
+
+        assert not cleared.tools_list_dictionary
+        assert not other.tools_list_dictionary
+        assert [cleared.llm, other.llm] == llms
+
     def test_agents_already_equipped_are_not_double_equipped(self):
         agent_a = BareAgent("A")
         agent_a.tools_list_dictionary = [
