@@ -288,6 +288,25 @@ class TestConstructorValidation:
             agents[1].llm,
         ) == before[1]
 
+    def test_one_failed_restore_does_not_stop_the_others(self):
+        broken, other = [
+            Agent(agent_name=name, max_loops=1, print_on=False)
+            for name in ("A", "B")
+        ]
+        llms = [broken.llm, other.llm]
+        with GroupChat(agents=[broken, other])._chat_tools():
+            broken.model_name = "gpt-5.4-mini"
+            broken.llm_handling = MagicMock(
+                side_effect=ConnectionError
+            )
+            other.model_name = "gpt-5.4-mini"
+
+        assert not broken.tools_list_dictionary
+        assert broken.llm is llms[0]
+        assert not other.tools_list_dictionary
+        assert other.llm is not llms[1]
+        assert other.llm.model_name == "gpt-5.4-mini"
+
     def test_agents_already_equipped_are_not_double_equipped(self):
         agent_a = BareAgent("A")
         agent_a.tools_list_dictionary = [

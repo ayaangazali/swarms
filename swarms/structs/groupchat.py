@@ -270,6 +270,7 @@ class GroupChat(SerializableMixin):
                         "chats": 0,
                         "tools": agent.tools_list_dictionary,
                         "llm": getattr(agent, "llm", None),
+                        "model": getattr(agent, "model_name", None),
                     },
                 )
                 loan["chats"] += 1
@@ -302,9 +303,17 @@ class GroupChat(SerializableMixin):
             or tool not in (RESPOND_TOOL, CALL_AGENT_TOOL)
         ]
         agent.tools_list_dictionary = kept or tools
-        agent.llm = (
-            loan["llm"] if kept == own else agent.llm_handling()
-        )
+        agent.llm = loan["llm"]
+        model = getattr(agent, "model_name", None)
+        if kept == own and model == loan["model"]:
+            return
+        try:
+            agent.llm = agent.llm_handling()
+        except Exception as error:
+            logger.warning(
+                f"Could not rebuild the client of {agent.agent_name} "
+                f"after the chat: {error}"
+            )
 
     def _callee(self, speaker: Agent, reply: str) -> Optional[Agent]:
         """Return the peer a reply opens by calling with @name, if any."""
