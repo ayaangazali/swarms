@@ -571,7 +571,7 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
         str: Application result or error string.
     """
     try:
-        root = os.path.abspath(_resolve_root(agent))
+        root = os.path.realpath(_resolve_root(agent))
         if not patch_text.endswith("\n"):
             patch_text += "\n"
         if shutil.which("git"):

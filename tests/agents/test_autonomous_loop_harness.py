@@ -119,9 +119,12 @@ class TestAutonomousLoopToolset:
         assert "Successfully applied" in patch_tool(agent, diff_patch)
         assert "return 3" in read_tool(agent, "sample.py")
 
-    @pytest.mark.parametrize("repository", [None, "work", "."])
+    @pytest.mark.parametrize(
+        "repository, linked",
+        [(None, False), ("work", False), (".", False), (".", True)],
+    )
     def test_patch_changes_every_file_or_none(
-        self, tmp_path, repository
+        self, tmp_path, repository, linked
     ):
         work = tmp_path / "work"
         work.mkdir()
@@ -130,11 +133,25 @@ class TestAutonomousLoopToolset:
                 ["git", "init", "-q", tmp_path / repository],
                 check=True,
             )
-        agent = _agent(working_dir=str(work))
+        root = work
+        if linked:
+            root = tmp_path / "links" / "work"
+            root.parent.mkdir()
+            try:
+                root.symlink_to(work, target_is_directory=True)
+            except OSError:
+                pytest.skip("this system refuses to create symlinks")
+        agent = _agent(working_dir=str(root))
         (work / "one").write_text("a\nb\nc\n")
         (work / "two").write_text("x\n")
-        one = "--- a/one\n+++ b/one\n@@ -1,3 +1,4 @@\n a\n b\n+B\n c"
-        two = "--- a/two\n+++ b/two\n@@ -1 +1 @@\n-{}\n+y"
+        one = (
+            "diff --git a/one b/one\n--- a/one\n+++ b/one\n"
+            "@@ -1,3 +1,4 @@\n a\n b\n+B\n c"
+        )
+        two = (
+            "diff --git a/two b/two\n--- a/two\n+++ b/two\n"
+            "@@ -1 +1 @@\n-{}\n+y"
+        )
 
         def files():
             return {
