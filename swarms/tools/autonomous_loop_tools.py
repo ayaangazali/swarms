@@ -557,7 +557,9 @@ def edit_tool(
 def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
     """Apply a unified diff patch in the agent's root directory.
 
-    A patch that does not fit changes no file.
+    A patch that does not fit is refused before any file changes. Outside
+    git a trial run decides that, and the error says so if the real run
+    fails after it.
 
     Args:
         agent: The owning agent instance.
@@ -592,8 +594,14 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
         if result.returncode == 0:
             return "Successfully applied patch."
         err = (result.stderr or result.stdout or "").strip()
+        state = (
+            "no file was changed"
+            if step is steps[0]
+            else "some files may have changed"
+        )
         return (
-            f"Error applying patch (exit {result.returncode}): {err}"
+            f"Error applying patch, {state} "
+            f"(exit {result.returncode}): {err}"
         )
     except Exception as e:
         return f"Error applying patch: {e}"

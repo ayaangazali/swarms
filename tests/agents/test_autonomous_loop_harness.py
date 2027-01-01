@@ -139,7 +139,7 @@ class TestAutonomousLoopToolset:
             }
 
         before = files()
-        assert "Error applying patch" in patch_tool(
+        assert "no file was changed" in patch_tool(
             agent, f"{one}\n{two.format('not there')}"
         )
         assert files() == before
@@ -148,7 +148,7 @@ class TestAutonomousLoopToolset:
         after = {"one": "a\nB\nc\n", "two": "y\n"}
         assert "Successfully applied" in patch_tool(agent, fits)
         assert files() == after
-        assert "Error applying patch" in patch_tool(agent, fits)
+        assert "no file was changed" in patch_tool(agent, fits)
         assert files() == after
 
     def test_list_keeps_a_folder_with_a_dangling_link(self, tmp_path):
