@@ -559,7 +559,8 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
 
     The whole patch is tried first, so one that does not fit changes no
     file. GIT_DIR keeps git from finding a repository above the root,
-    because it then skips the files without an error.
+    because it then skips the files without an error. The macOS patch
+    exits 0 when it cannot write a file, so its output is checked too.
 
     Args:
         agent: The owning agent instance.
@@ -598,7 +599,10 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
                 text=True,
                 timeout=30,
             )
-            if result.returncode != 0:
+            if (
+                result.returncode != 0
+                or ", output is in " in result.stdout
+            ):
                 err = (result.stderr or result.stdout or "").strip()
                 return (
                     f"Error applying patch, {state} "

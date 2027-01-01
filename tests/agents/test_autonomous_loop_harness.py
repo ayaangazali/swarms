@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import subprocess
 import threading
 import time
@@ -172,6 +173,26 @@ class TestAutonomousLoopToolset:
         assert files() == after
         assert "no file was changed" in patch_tool(agent, fits)
         assert files() == after
+
+    def test_patch_reports_a_file_it_cannot_write(self, tmp_path):
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        (tmp_path / "one").write_text("a\n")
+        (locked / "two").write_text("a\n")
+        locked.chmod(0o555)
+        try:
+            if os.access(locked, os.W_OK):
+                pytest.skip("this user can write to a locked folder")
+            result = patch_tool(
+                _agent(working_dir=str(tmp_path)),
+                "--- a/one\n+++ b/one\n@@ -1 +1 @@\n-a\n+b\n"
+                "--- a/locked/two\n+++ b/locked/two\n"
+                "@@ -1 +1 @@\n-a\n+b\n",
+            )
+        finally:
+            locked.chmod(0o755)
+        assert (locked / "two").read_text() == "a\n"
+        assert "some files may have changed" in result
 
     def test_list_keeps_a_folder_with_a_dangling_link(self, tmp_path):
         (tmp_path / "real.txt").write_text("x" * 1000)
