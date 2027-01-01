@@ -557,9 +557,10 @@ def edit_tool(
 def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
     """Apply a unified diff patch in the agent's root directory.
 
-    A patch that does not fit is refused before any file changes. Outside
-    git a trial run decides that, and the error says so if the real run
-    fails after it.
+    The whole patch is tried first, so one that does not fit changes no
+    file. The patch program is used only where git is not installed. Git
+    must not find a repository above the root, because it then skips the
+    files without an error.
 
     Args:
         agent: The owning agent instance.
@@ -570,39 +571,38 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
         str: Application result or error string.
     """
     try:
-        root = _resolve_root(agent)
+        root = os.path.abspath(_resolve_root(agent))
         if not patch_text.endswith("\n"):
             patch_text += "\n"
-        if shutil.which("git") and os.path.isdir(
-            os.path.join(root, ".git")
-        ):
-            steps = [["git", "apply", "--whitespace=nowarn", "-"]]
+        if shutil.which("git"):
+            cmd = ["git", "apply", "--whitespace=nowarn"]
+            trial = [*cmd, "--check"]
         else:
-            cmd = ["patch", "-p1", "--force"]
-            steps = [[*cmd, "--dry-run"], cmd]
-        for step in steps:
+            cmd = ["patch", "-p1", "--force", "--fuzz=0"]
+            trial = [*cmd, "--dry-run"]
+        env = {
+            **os.environ,
+            "GIT_CEILING_DIRECTORIES": os.path.dirname(root),
+        }
+        state = "no file was changed"
+        for step in (trial, cmd):
             result = subprocess.run(
                 step,
                 input=patch_text,
                 cwd=root,
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=30,
             )
             if result.returncode != 0:
-                break
-        if result.returncode == 0:
-            return "Successfully applied patch."
-        err = (result.stderr or result.stdout or "").strip()
-        state = (
-            "no file was changed"
-            if step is steps[0]
-            else "some files may have changed"
-        )
-        return (
-            f"Error applying patch, {state} "
-            f"(exit {result.returncode}): {err}"
-        )
+                err = (result.stderr or result.stdout or "").strip()
+                return (
+                    f"Error applying patch, {state} "
+                    f"(exit {result.returncode}): {err}"
+                )
+            state = "some files may have changed"
+        return "Successfully applied patch."
     except Exception as e:
         return f"Error applying patch: {e}"
 

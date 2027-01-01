@@ -119,22 +119,27 @@ class TestAutonomousLoopToolset:
         assert "Successfully applied" in patch_tool(agent, diff_patch)
         assert "return 3" in read_tool(agent, "sample.py")
 
-    @pytest.mark.parametrize("in_git", [False, True])
-    def test_patch_changes_every_file_or_none(self, tmp_path, in_git):
-        if in_git:
+    @pytest.mark.parametrize("repository", [None, "work", "."])
+    def test_patch_changes_every_file_or_none(
+        self, tmp_path, repository
+    ):
+        work = tmp_path / "work"
+        work.mkdir()
+        if repository:
             subprocess.run(
-                ["git", "init", "-q", tmp_path], check=True
+                ["git", "init", "-q", tmp_path / repository],
+                check=True,
             )
-        agent = _agent(working_dir=str(tmp_path))
-        (tmp_path / "one").write_text("a\nb\nc\n")
-        (tmp_path / "two").write_text("x\n")
-        one = "--- a/one\n+++ b/one\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c"
+        agent = _agent(working_dir=str(work))
+        (work / "one").write_text("a\nb\nc\n")
+        (work / "two").write_text("x\n")
+        one = "--- a/one\n+++ b/one\n@@ -1,3 +1,4 @@\n a\n b\n+B\n c"
         two = "--- a/two\n+++ b/two\n@@ -1 +1 @@\n-{}\n+y"
 
         def files():
             return {
                 path.name: path.read_text()
-                for path in tmp_path.iterdir()
+                for path in work.iterdir()
                 if path.is_file()
             }
 
@@ -145,7 +150,7 @@ class TestAutonomousLoopToolset:
         assert files() == before
 
         fits = f"{one}\n{two.format('x')}"
-        after = {"one": "a\nB\nc\n", "two": "y\n"}
+        after = {"one": "a\nb\nB\nc\n", "two": "y\n"}
         assert "Successfully applied" in patch_tool(agent, fits)
         assert files() == after
         assert "no file was changed" in patch_tool(agent, fits)
