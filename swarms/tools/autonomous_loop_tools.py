@@ -558,9 +558,8 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
     """Apply a unified diff patch in the agent's root directory.
 
     The whole patch is tried first, so one that does not fit changes no
-    file. The patch program is used only where git is not installed.
-    GIT_DIR keeps git from finding a repository above the root, because
-    it then skips the files without an error.
+    file. GIT_DIR keeps git from finding a repository above the root,
+    because it then skips the files without an error.
 
     Args:
         agent: The owning agent instance.
@@ -574,14 +573,19 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
         root = _resolve_root(agent)
         if not patch_text.endswith("\n"):
             patch_text += "\n"
-        if shutil.which("git"):
-            cmd = ["git", "apply", "--whitespace=nowarn"]
-            trial = [*cmd, "--check"]
-        else:
-            cmd = ["patch", "-p1", "--force", "--fuzz=0"]
-            trial = [*cmd, "--dry-run"]
+        git = ["git", "apply", "--whitespace=nowarn"]
+        patch = ["patch", "-p1", "--force", "--fuzz=0"]
         env = dict(os.environ)
-        if not os.path.exists(os.path.join(root, ".git")):
+        if shutil.which("git"):
+            trial = [*git, "--check"]
+        else:
+            trial = [*patch, "--dry-run"]
+        if shutil.which("git") and os.path.isdir(
+            os.path.join(root, ".git")
+        ):
+            cmd = git
+        else:
+            cmd = patch
             env["GIT_DIR"] = os.devnull
         state = "no file was changed"
         for step in (trial, cmd):
