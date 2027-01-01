@@ -1,5 +1,6 @@
 import asyncio
 import json
+import subprocess
 import threading
 import time
 from types import SimpleNamespace
@@ -117,6 +118,38 @@ class TestAutonomousLoopToolset:
         )
         assert "Successfully applied" in patch_tool(agent, diff_patch)
         assert "return 3" in read_tool(agent, "sample.py")
+
+    @pytest.mark.parametrize("in_git", [False, True])
+    def test_patch_changes_every_file_or_none(self, tmp_path, in_git):
+        if in_git:
+            subprocess.run(
+                ["git", "init", "-q", tmp_path], check=True
+            )
+        agent = _agent(working_dir=str(tmp_path))
+        (tmp_path / "one").write_text("a\nb\nc\n")
+        (tmp_path / "two").write_text("x\n")
+        one = "--- a/one\n+++ b/one\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c"
+        two = "--- a/two\n+++ b/two\n@@ -1 +1 @@\n-{}\n+y"
+
+        def files():
+            return {
+                path.name: path.read_text()
+                for path in tmp_path.iterdir()
+                if path.is_file()
+            }
+
+        before = files()
+        assert "Error applying patch" in patch_tool(
+            agent, f"{one}\n{two.format('not there')}"
+        )
+        assert files() == before
+
+        fits = f"{one}\n{two.format('x')}"
+        after = {"one": "a\nB\nc\n", "two": "y\n"}
+        assert "Successfully applied" in patch_tool(agent, fits)
+        assert files() == after
+        assert "Error applying patch" in patch_tool(agent, fits)
+        assert files() == after
 
     def test_list_keeps_a_folder_with_a_dangling_link(self, tmp_path):
         (tmp_path / "real.txt").write_text("x" * 1000)

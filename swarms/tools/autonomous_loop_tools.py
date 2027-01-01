@@ -557,6 +557,8 @@ def edit_tool(
 def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
     """Apply a unified diff patch in the agent's root directory.
 
+    A patch that does not fit changes no file.
+
     Args:
         agent: The owning agent instance.
         patch_text: Unified diff text.
@@ -567,20 +569,26 @@ def patch_tool(agent: Any, patch_text: str, **kwargs) -> str:
     """
     try:
         root = _resolve_root(agent)
-        cmd = (
-            ["git", "apply", "--whitespace=nowarn", "-"]
-            if shutil.which("git")
-            and os.path.isdir(os.path.join(root, ".git"))
-            else ["patch", "-p1"]
-        )
-        result = subprocess.run(
-            cmd,
-            input=patch_text,
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        if not patch_text.endswith("\n"):
+            patch_text += "\n"
+        if shutil.which("git") and os.path.isdir(
+            os.path.join(root, ".git")
+        ):
+            steps = [["git", "apply", "--whitespace=nowarn", "-"]]
+        else:
+            cmd = ["patch", "-p1", "--force"]
+            steps = [[*cmd, "--dry-run"], cmd]
+        for step in steps:
+            result = subprocess.run(
+                step,
+                input=patch_text,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if result.returncode != 0:
+                break
         if result.returncode == 0:
             return "Successfully applied patch."
         err = (result.stderr or result.stdout or "").strip()
